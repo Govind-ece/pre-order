@@ -5,205 +5,405 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Admin — Campus Eats</title>
   <style>
-    * { margin: 0; padding: 0; box-sizing: border-box; }
+    *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
 
-    body {
-      font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
-      background: #f0f2f5;
-      min-height: 100vh;
+    :root {
+      --primary: #667eea;
+      --primary-dark: #764ba2;
+      --success: #22c55e;
+      --danger: #ef4444;
+      --warning: #f59e0b;
+      --bg: #f0f2f8;
+      --card: #ffffff;
+      --border: #e2e8f0;
+      --text: #1e293b;
+      --muted: #64748b;
+      --radius: 14px;
+      --shadow: 0 2px 12px rgba(0,0,0,0.07);
     }
 
+    body {
+      font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      min-height: 100vh;
+      color: var(--text);
+    }
+
+    /* ── HEADER ── */
     header {
-      background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+      background: linear-gradient(135deg, var(--primary) 0%, var(--primary-dark) 100%);
       color: white;
-      padding: 20px 30px;
+      padding: 16px 24px;
       display: flex;
       justify-content: space-between;
       align-items: center;
+      gap: 12px;
+      position: sticky;
+      top: 0;
+      z-index: 100;
+      box-shadow: 0 2px 16px rgba(102,126,234,0.3);
+      flex-wrap: wrap;
     }
 
-    header h1 { font-size: 1.8em; }
+    .header-brand { display: flex; align-items: center; gap: 10px; }
+    .header-brand h1 { font-size: 1.3em; font-weight: 800; }
+    .header-brand p  { font-size: 0.78em; opacity: 0.8; }
+
+    .header-actions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 
     header a {
       color: white;
       text-decoration: none;
       font-weight: 600;
-      background: rgba(255,255,255,0.2);
+      font-size: 0.85em;
+      background: rgba(255,255,255,0.18);
       padding: 8px 16px;
       border-radius: 8px;
+      white-space: nowrap;
+      transition: background 0.2s;
     }
 
-    .stats {
+    header a:hover { background: rgba(255,255,255,0.3); }
+
+    .live-dot {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 0.8em;
+      opacity: 0.85;
+    }
+
+    .live-dot::before {
+      content: '';
+      width: 8px; height: 8px;
+      background: #4ade80;
+      border-radius: 50%;
+      animation: pulse 1.5s infinite;
+    }
+
+    @keyframes pulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50%       { opacity: 0.5; transform: scale(1.3); }
+    }
+
+    /* ── STATS ── */
+    .stats-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-      gap: 20px;
-      padding: 25px 30px;
+      grid-template-columns: repeat(5, 1fr);
+      gap: 16px;
+      padding: 24px 24px 0;
     }
 
     .stat-card {
-      background: white;
-      border-radius: 14px;
-      padding: 22px;
+      background: var(--card);
+      border-radius: var(--radius);
+      padding: 20px;
       text-align: center;
-      box-shadow: 0 2px 10px rgba(0,0,0,0.07);
+      box-shadow: var(--shadow);
+      border-top: 4px solid transparent;
+      transition: transform 0.2s;
     }
 
-    .stat-card .number {
-      font-size: 2.5em;
-      font-weight: 700;
-      color: #667eea;
+    .stat-card:hover { transform: translateY(-2px); }
+    .stat-card.s-total    { border-color: var(--primary); }
+    .stat-card.s-pending  { border-color: var(--warning); }
+    .stat-card.s-prep     { border-color: #3b82f6; }
+    .stat-card.s-ready    { border-color: var(--success); }
+    .stat-card.s-revenue  { border-color: var(--primary-dark); }
+
+    .stat-num {
+      font-size: 2.2em;
+      font-weight: 800;
+      color: var(--primary);
+      line-height: 1;
     }
 
-    .stat-card .label {
-      color: #777;
-      font-size: 0.95em;
-      margin-top: 5px;
+    .stat-card.s-pending  .stat-num { color: var(--warning); }
+    .stat-card.s-prep     .stat-num { color: #3b82f6; }
+    .stat-card.s-ready    .stat-num { color: var(--success); }
+    .stat-card.s-revenue  .stat-num { color: var(--primary-dark); font-size: 1.5em; }
+
+    .stat-label {
+      font-size: 0.82em;
+      color: var(--muted);
+      margin-top: 6px;
+      font-weight: 500;
     }
 
+    /* ── ORDERS PANEL ── */
     .orders-panel {
-      padding: 0 30px 30px;
+      padding: 20px 24px 32px;
     }
 
-    .panel-header {
+    .panel-top {
       display: flex;
-      justify-content: space-between;
       align-items: center;
-      margin-bottom: 20px;
+      justify-content: space-between;
       flex-wrap: wrap;
       gap: 12px;
+      margin-bottom: 16px;
     }
 
-    .panel-header h2 { font-size: 1.5em; color: #333; }
+    .panel-title { font-size: 1.15em; font-weight: 800; color: var(--text); }
 
-    .filter-group {
+    .controls {
       display: flex;
       gap: 10px;
       flex-wrap: wrap;
+      align-items: center;
     }
 
-    .filter-group select, .filter-group input {
+    .controls select,
+    .controls input {
       padding: 9px 14px;
-      border: 2px solid #e0e0e0;
-      border-radius: 8px;
-      font-size: 0.95em;
+      border: 2px solid var(--border);
+      border-radius: 9px;
+      font-size: 0.88em;
       background: white;
+      color: var(--text);
+      transition: border-color 0.2s;
     }
 
-    .filter-group select:focus, .filter-group input:focus {
-      outline: none;
-      border-color: #667eea;
-    }
+    .controls select:focus,
+    .controls input:focus { outline: none; border-color: var(--primary); }
 
-    .refresh-btn {
-      padding: 9px 20px;
-      background: #667eea;
+    .btn-refresh {
+      padding: 9px 18px;
+      background: var(--primary);
       color: white;
       border: none;
-      border-radius: 8px;
+      border-radius: 9px;
       cursor: pointer;
-      font-weight: 600;
+      font-weight: 700;
+      font-size: 0.88em;
+      transition: opacity 0.2s;
+      white-space: nowrap;
+    }
+
+    .btn-refresh:hover { opacity: 0.85; }
+
+    /* ── TABLE ── */
+    .table-wrapper {
+      background: var(--card);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+      overflow: hidden;
+      overflow-x: auto;
+      -webkit-overflow-scrolling: touch;
     }
 
     table {
       width: 100%;
       border-collapse: collapse;
-      background: white;
-      border-radius: 14px;
-      overflow: hidden;
-      box-shadow: 0 2px 10px rgba(0,0,0,0.07);
+      min-width: 700px;
     }
 
-    th {
-      background: #667eea;
+    thead th {
+      background: linear-gradient(135deg, var(--primary), var(--primary-dark));
       color: white;
-      padding: 14px 16px;
-      text-align: left;
-      font-size: 0.9em;
-    }
-
-    td {
       padding: 13px 16px;
-      border-bottom: 1px solid #f0f0f0;
-      font-size: 0.93em;
-      color: #333;
-    }
-
-    tr:last-child td { border-bottom: none; }
-    tr:hover td { background: #fafafa; }
-
-    .status-badge {
-      padding: 5px 12px;
-      border-radius: 20px;
+      text-align: left;
       font-size: 0.82em;
       font-weight: 700;
       text-transform: uppercase;
+      letter-spacing: 0.4px;
+      white-space: nowrap;
     }
 
-    .status-pending   { background: #fef3c7; color: #d97706; }
-    .status-preparing { background: #dbeafe; color: #2563eb; }
-    .status-ready     { background: #dcfce7; color: #16a34a; }
-    .status-picked_up { background: #f3f4f6; color: #6b7280; }
-
-    .status-select {
-      padding: 7px 10px;
-      border: 2px solid #e0e0e0;
-      border-radius: 8px;
+    tbody td {
+      padding: 12px 16px;
+      border-bottom: 1px solid #f1f5f9;
       font-size: 0.88em;
-      cursor: pointer;
+      color: var(--text);
+      vertical-align: middle;
     }
 
-    .status-select:focus { outline: none; border-color: #667eea; }
+    tbody tr:last-child td { border-bottom: none; }
+    tbody tr:hover td { background: #f8faff; }
+
+    .order-id { font-weight: 800; color: var(--primary); }
+
+    .student-name { font-weight: 600; }
+
+    /* Status badges */
+    .badge {
+      display: inline-block;
+      padding: 4px 11px;
+      border-radius: 20px;
+      font-size: 0.78em;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.3px;
+      white-space: nowrap;
+    }
+
+    .badge-pending   { background: #fef3c7; color: #d97706; }
+    .badge-preparing { background: #dbeafe; color: #2563eb; }
+    .badge-ready     { background: #dcfce7; color: #16a34a; }
+    .badge-picked_up { background: #f1f5f9; color: #64748b; }
 
     .items-cell {
-      max-width: 220px;
+      max-width: 200px;
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
+      color: var(--muted);
     }
+
+    .status-select {
+      padding: 7px 10px;
+      border: 2px solid var(--border);
+      border-radius: 8px;
+      font-size: 0.82em;
+      cursor: pointer;
+      background: white;
+      color: var(--text);
+    }
+
+    .status-select:focus { outline: none; border-color: var(--primary); }
 
     .no-orders {
       text-align: center;
-      padding: 50px;
-      color: #aaa;
-      font-size: 1.1em;
+      padding: 50px 20px;
+      color: var(--muted);
+      font-size: 1em;
     }
 
+    /* ── MOBILE CARDS (< 640px) ── */
+    .order-cards { display: none; }
+
+    .order-card {
+      background: var(--card);
+      border-radius: var(--radius);
+      padding: 16px;
+      margin-bottom: 12px;
+      box-shadow: var(--shadow);
+    }
+
+    .oc-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 10px;
+    }
+
+    .oc-id { font-weight: 800; color: var(--primary); font-size: 1em; }
+
+    .oc-body { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 12px; }
+
+    .oc-field { font-size: 0.82em; }
+    .oc-field span { display: block; color: var(--muted); font-size: 0.88em; }
+
+    .oc-items { font-size: 0.82em; color: var(--muted); margin-bottom: 10px; }
+
+    .oc-footer {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .oc-total { font-weight: 800; font-size: 1.05em; color: var(--primary); }
+
+    /* ── TOAST ── */
     .toast {
       position: fixed;
-      bottom: 25px;
-      right: 25px;
-      background: #22c55e;
+      bottom: 24px;
+      left: 50%;
+      transform: translateX(-50%) translateY(20px);
+      background: var(--success);
       color: white;
-      padding: 14px 22px;
-      border-radius: 10px;
-      font-weight: 600;
+      padding: 12px 22px;
+      border-radius: 50px;
+      font-weight: 700;
+      font-size: 0.88em;
       opacity: 0;
-      transition: opacity 0.4s;
+      transition: all 0.35s;
       z-index: 999;
+      pointer-events: none;
+      white-space: nowrap;
     }
-    .toast.show { opacity: 1; }
+
+    .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+    /* ── RESPONSIVE ── */
+    @media (max-width: 1100px) {
+      .stats-grid { grid-template-columns: repeat(3, 1fr); }
+    }
+
+    @media (max-width: 768px) {
+      .stats-grid { grid-template-columns: repeat(2, 1fr); padding: 16px 16px 0; }
+      .orders-panel { padding: 16px 16px 32px; }
+      .header-brand p { display: none; }
+    }
+
+    @media (max-width: 640px) {
+      .stats-grid { grid-template-columns: 1fr 1fr; }
+      .table-wrapper { display: none; }
+      .order-cards { display: block; }
+      .controls input { width: 100%; }
+      .controls { width: 100%; }
+      .panel-top { flex-direction: column; align-items: stretch; }
+    }
+
+    @media (max-width: 480px) {
+      header { padding: 12px 14px; }
+      header h1 { font-size: 1.1em; }
+      .stats-grid { gap: 10px; }
+      .stat-card { padding: 14px 10px; }
+      .stat-num { font-size: 1.8em; }
+    }
+
+    @media (max-width: 360px) {
+      .stats-grid { grid-template-columns: 1fr; }
+    }
   </style>
 </head>
 <body>
 
+<!-- HEADER -->
 <header>
-  <h1>🍽️ Admin Panel — Campus Eats</h1>
-  <a href="/">← Student View</a>
-  <a href="/admin/logout" style="background:rgba(255,255,255,0.15);margin-left:10px;">Logout</a>
+  <div class="header-brand">
+    <div>
+      <h1>Admin Panel — Campus Eats</h1>
+      <p>Canteen management dashboard</p>
+    </div>
+  </div>
+  <div class="header-actions">
+    <span class="live-dot">Live</span>
+    <a href="/">Student View</a>
+  </div>
 </header>
 
-<div class="stats" id="statsRow">
-  <div class="stat-card"><div class="number" id="statTotal">0</div><div class="label">Total Orders</div></div>
-  <div class="stat-card"><div class="number" id="statPending">0</div><div class="label">Pending</div></div>
-  <div class="stat-card"><div class="number" id="statPreparing">0</div><div class="label">Preparing</div></div>
-  <div class="stat-card"><div class="number" id="statReady">0</div><div class="label">Ready</div></div>
-  <div class="stat-card"><div class="number" id="statRevenue">₹0</div><div class="label">Today's Revenue</div></div>
+<!-- STATS -->
+<div class="stats-grid">
+  <div class="stat-card s-total">
+    <div class="stat-num" id="statTotal">0</div>
+    <div class="stat-label">Total Orders</div>
+  </div>
+  <div class="stat-card s-pending">
+    <div class="stat-num" id="statPending">0</div>
+    <div class="stat-label">Pending</div>
+  </div>
+  <div class="stat-card s-prep">
+    <div class="stat-num" id="statPreparing">0</div>
+    <div class="stat-label">Preparing</div>
+  </div>
+  <div class="stat-card s-ready">
+    <div class="stat-num" id="statReady">0</div>
+    <div class="stat-label">Ready</div>
+  </div>
+  <div class="stat-card s-revenue">
+    <div class="stat-num" id="statRevenue">Rs.0</div>
+    <div class="stat-label">Today's Revenue</div>
+  </div>
 </div>
 
+<!-- ORDERS PANEL -->
 <div class="orders-panel">
-  <div class="panel-header">
-    <h2>All Orders</h2>
-    <div class="filter-group">
+  <div class="panel-top">
+    <div class="panel-title">All Orders</div>
+    <div class="controls">
       <select id="statusFilter" onchange="applyFilters()">
         <option value="all">All Statuses</option>
         <option value="pending">Pending</option>
@@ -211,29 +411,37 @@
         <option value="ready">Ready</option>
         <option value="picked_up">Picked Up</option>
       </select>
-      <input type="text" id="searchInput" placeholder="Search name / ID" oninput="applyFilters()">
-      <button class="refresh-btn" onclick="loadOrders()">↻ Refresh</button>
+      <input type="text" id="searchInput" placeholder="Search name or ID" oninput="applyFilters()">
+      <button class="btn-refresh" onclick="loadOrders()">&#8635; Refresh</button>
     </div>
   </div>
 
-  <table>
-    <thead>
-      <tr>
-        <th>#</th>
-        <th>Student</th>
-        <th>ID</th>
-        <th>Phone</th>
-        <th>Items</th>
-        <th>Pickup</th>
-        <th>Total</th>
-        <th>Status</th>
-        <th>Update</th>
-      </tr>
-    </thead>
-    <tbody id="ordersBody">
-      <tr><td colspan="9" class="no-orders">Loading orders...</td></tr>
-    </tbody>
-  </table>
+  <!-- Desktop table -->
+  <div class="table-wrapper">
+    <table>
+      <thead>
+        <tr>
+          <th>#</th>
+          <th>Student</th>
+          <th>ID</th>
+          <th>Phone</th>
+          <th>Items</th>
+          <th>Pickup</th>
+          <th>Total</th>
+          <th>Status</th>
+          <th>Update</th>
+        </tr>
+      </thead>
+      <tbody id="ordersBody">
+        <tr><td colspan="9" class="no-orders">Loading orders…</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <!-- Mobile cards -->
+  <div class="order-cards" id="orderCards">
+    <div style="text-align:center;color:var(--muted);padding:40px 0;">Loading orders…</div>
+  </div>
 </div>
 
 <div class="toast" id="toast"></div>
@@ -242,81 +450,117 @@
   let allOrders = [];
 
   async function loadOrders() {
-    const res = await fetch('/admin/orders');
-    allOrders = await res.json();
-    updateStats();
-    applyFilters();
+    try {
+      const res = await fetch('/admin/orders');
+      allOrders = await res.json();
+      updateStats();
+      applyFilters();
+    } catch(e) {
+      console.error('Failed to load orders', e);
+    }
   }
 
   function updateStats() {
-    document.getElementById('statTotal').textContent = allOrders.length;
+    const today = new Date().toISOString().slice(0, 10);
+    document.getElementById('statTotal').textContent     = allOrders.length;
     document.getElementById('statPending').textContent   = allOrders.filter(o => o.status === 'pending').length;
     document.getElementById('statPreparing').textContent = allOrders.filter(o => o.status === 'preparing').length;
     document.getElementById('statReady').textContent     = allOrders.filter(o => o.status === 'ready').length;
-
-    const today = new Date().toISOString().slice(0, 10);
-    const revenue = allOrders
-      .filter(o => o.created_at && o.created_at.slice(0, 10) === today)
-      .reduce((sum, o) => sum + o.total_amount, 0);
-    document.getElementById('statRevenue').textContent = `₹${revenue.toFixed(0)}`;
+    const rev = allOrders
+      .filter(o => o.created_at && o.created_at.slice(0,10) === today)
+      .reduce((s, o) => s + o.total_amount, 0);
+    document.getElementById('statRevenue').textContent = `Rs.${rev.toFixed(0)}`;
   }
 
   function applyFilters() {
-    const statusFilter = document.getElementById('statusFilter').value;
-    const search = document.getElementById('searchInput').value.toLowerCase();
-
-    let filtered = allOrders;
-    if (statusFilter !== 'all') filtered = filtered.filter(o => o.status === statusFilter);
-    if (search) filtered = filtered.filter(o =>
-      o.student_name.toLowerCase().includes(search) ||
-      o.student_id.toLowerCase().includes(search)
+    const sf = document.getElementById('statusFilter').value;
+    const q  = document.getElementById('searchInput').value.toLowerCase();
+    let list = allOrders;
+    if (sf !== 'all') list = list.filter(o => o.status === sf);
+    if (q) list = list.filter(o =>
+      o.student_name.toLowerCase().includes(q) ||
+      o.student_id.toLowerCase().includes(q)
     );
+    renderTable(list);
+    renderCards(list);
+  }
 
-    renderTable(filtered);
+  function statusBadge(status) {
+    return `<span class="badge badge-${status}">${status.replace('_', ' ')}</span>`;
+  }
+
+  function statusSelect(orderId, current) {
+    const opts = ['pending','preparing','ready','picked_up']
+      .map(s => `<option value="${s}" ${current===s?'selected':''}>${s.replace('_',' ')}</option>`)
+      .join('');
+    return `<select class="status-select" onchange="updateStatus(${orderId}, this.value)">${opts}</select>`;
   }
 
   function renderTable(orders) {
     const tbody = document.getElementById('ordersBody');
-    if (orders.length === 0) {
+    if (!orders.length) {
       tbody.innerHTML = '<tr><td colspan="9" class="no-orders">No orders found</td></tr>';
       return;
     }
-
     tbody.innerHTML = orders.map(o => `
       <tr>
-        <td><strong>#${o.id}</strong></td>
-        <td>${o.student_name}</td>
+        <td class="order-id">#${o.id}</td>
+        <td class="student-name">${o.student_name}</td>
         <td>${o.student_id}</td>
         <td>${o.phone}</td>
-        <td class="items-cell" title="${o.items || ''}">${o.items || '—'}</td>
+        <td class="items-cell" title="${o.items||''}">${o.items||'—'}</td>
         <td>${o.pickup_time}</td>
-        <td><strong>₹${o.total_amount}</strong></td>
-        <td><span class="status-badge status-${o.status}">${o.status.replace('_', ' ')}</span></td>
-        <td>
-          <select class="status-select" onchange="updateStatus(${o.id}, this.value)">
-            <option value="pending"   ${o.status==='pending'   ? 'selected':''}>Pending</option>
-            <option value="preparing" ${o.status==='preparing' ? 'selected':''}>Preparing</option>
-            <option value="ready"     ${o.status==='ready'     ? 'selected':''}>Ready</option>
-            <option value="picked_up" ${o.status==='picked_up' ? 'selected':''}>Picked Up</option>
-          </select>
-        </td>
+        <td><strong>Rs.${o.total_amount}</strong></td>
+        <td>${statusBadge(o.status)}</td>
+        <td>${statusSelect(o.id, o.status)}</td>
       </tr>
     `).join('');
   }
 
+  function renderCards(orders) {
+    const container = document.getElementById('orderCards');
+    if (!orders.length) {
+      container.innerHTML = '<div style="text-align:center;color:var(--muted);padding:40px 0;">No orders found</div>';
+      return;
+    }
+    container.innerHTML = orders.map(o => `
+      <div class="order-card">
+        <div class="oc-header">
+          <span class="oc-id">#${o.id}</span>
+          ${statusBadge(o.status)}
+        </div>
+        <div class="oc-body">
+          <div class="oc-field"><span>Student</span>${o.student_name}</div>
+          <div class="oc-field"><span>ID</span>${o.student_id}</div>
+          <div class="oc-field"><span>Phone</span>${o.phone}</div>
+          <div class="oc-field"><span>Pickup</span>${o.pickup_time}</div>
+        </div>
+        <div class="oc-items">${o.items || '—'}</div>
+        <div class="oc-footer">
+          <span class="oc-total">Rs.${o.total_amount}</span>
+          ${statusSelect(o.id, o.status)}
+        </div>
+      </div>
+    `).join('');
+  }
+
   async function updateStatus(orderId, status) {
-    const res = await fetch(`/admin/orders/${orderId}/status`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ status })
-    });
-    const data = await res.json();
-    if (data.success) {
-      const order = allOrders.find(o => o.id === orderId);
-      if (order) order.status = status;
-      updateStats();
-      applyFilters();
-      showToast(`Order #${orderId} marked as ${status.replace('_', ' ')}`);
+    try {
+      const res = await fetch(`/admin/orders/${orderId}/status`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status })
+      });
+      const data = await res.json();
+      if (data.success) {
+        const o = allOrders.find(x => x.id === orderId);
+        if (o) o.status = status;
+        updateStats();
+        applyFilters();
+        showToast(`Order #${orderId} -> ${status.replace('_',' ')}`);
+      }
+    } catch(e) {
+      showToast('Update failed');
     }
   }
 
@@ -324,11 +568,11 @@
     const t = document.getElementById('toast');
     t.textContent = msg;
     t.classList.add('show');
-    setTimeout(() => t.classList.remove('show'), 3000);
+    setTimeout(() => t.classList.remove('show'), 2800);
   }
 
   loadOrders();
-  setInterval(loadOrders, 30000); // auto-refresh every 30s
+  setInterval(loadOrders, 30000);
 </script>
 </body>
 </html>
