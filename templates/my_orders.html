@@ -1,0 +1,577 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>My Orders — Campus Eats</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+
+    body {
+      font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+      background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+      min-height: 100vh;
+      padding: 20px;
+    }
+
+    .container {
+      max-width: 900px;
+      margin: 0 auto;
+      background: white;
+      border-radius: 20px;
+      box-shadow: 0 20px 60px rgba(0,0,0,0.3);
+      overflow: hidden;
+    }
+
+    /* ---- Header ---- */
+    header {
+      background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+      color: white;
+      padding: 24px 30px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+
+    header h1 { font-size: 1.7em; }
+    header p  { font-size: 0.95em; opacity: 0.85; margin-top: 3px; }
+
+    .nav-links { display: flex; gap: 12px; align-items: center; }
+
+    .nav-links a {
+      color: white;
+      text-decoration: none;
+      font-weight: 600;
+      font-size: 0.9em;
+      background: rgba(255,255,255,0.18);
+      padding: 7px 15px;
+      border-radius: 8px;
+      transition: background 0.2s;
+    }
+    .nav-links a:hover { background: rgba(255,255,255,0.3); }
+
+    /* ---- Live indicator ---- */
+    .live-bar {
+      background: #f0fdf4;
+      border-bottom: 1px solid #bbf7d0;
+      padding: 10px 30px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 0.88em;
+      color: #15803d;
+      font-weight: 600;
+    }
+
+    .pulse {
+      width: 10px; height: 10px;
+      border-radius: 50%;
+      background: #22c55e;
+      animation: pulse 1.5s infinite;
+    }
+
+    @keyframes pulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50%       { opacity: 0.4; transform: scale(1.4); }
+    }
+
+    #lastUpdated { margin-left: auto; color: #666; font-weight: 400; }
+
+    /* ---- Main content ---- */
+    .content { padding: 28px 30px; }
+
+    /* ---- Empty state ---- */
+    .empty-state {
+      text-align: center;
+      padding: 60px 20px;
+      color: #aaa;
+    }
+    .empty-state .icon { font-size: 4em; margin-bottom: 16px; }
+    .empty-state h2    { font-size: 1.3em; color: #666; margin-bottom: 8px; }
+    .empty-state a {
+      display: inline-block;
+      margin-top: 20px;
+      padding: 11px 26px;
+      background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+      color: white;
+      text-decoration: none;
+      border-radius: 10px;
+      font-weight: 700;
+    }
+
+    /* ---- Order card ---- */
+    .order-card {
+      border: 2px solid #e5e7eb;
+      border-radius: 16px;
+      margin-bottom: 20px;
+      overflow: hidden;
+      transition: box-shadow 0.3s;
+    }
+
+    .order-card:hover { box-shadow: 0 6px 20px rgba(0,0,0,0.08); }
+
+    .order-card.highlight {
+      border-color: #667eea;
+      animation: glow 1s ease;
+    }
+
+    @keyframes glow {
+      0%   { box-shadow: 0 0 0 rgba(102,126,234,0); }
+      50%  { box-shadow: 0 0 16px rgba(102,126,234,0.5); }
+      100% { box-shadow: 0 0 0 rgba(102,126,234,0); }
+    }
+
+    .order-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 16px 20px;
+      background: #f9fafb;
+      border-bottom: 1px solid #e5e7eb;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+
+    .order-id {
+      font-size: 1.05em;
+      font-weight: 700;
+      color: #667eea;
+    }
+
+    .order-meta {
+      font-size: 0.85em;
+      color: #888;
+      margin-top: 2px;
+    }
+
+    /* ---- Status badge ---- */
+    .status-badge {
+      padding: 6px 16px;
+      border-radius: 20px;
+      font-size: 0.82em;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+
+    .status-pending   { background: #fef3c7; color: #d97706; }
+    .status-preparing { background: #dbeafe; color: #2563eb; }
+    .status-ready     { background: #dcfce7; color: #16a34a; }
+    .status-picked_up { background: #f3f4f6; color: #6b7280; }
+
+    /* ---- Progress tracker ---- */
+    .progress-track {
+      padding: 20px 24px 10px;
+    }
+
+    .steps {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      position: relative;
+    }
+
+    .steps::before {
+      content: '';
+      position: absolute;
+      top: 18px;
+      left: 18px;
+      right: 18px;
+      height: 3px;
+      background: #e5e7eb;
+      z-index: 0;
+    }
+
+    .step {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      position: relative;
+      z-index: 1;
+      flex: 1;
+    }
+
+    .step-dot {
+      width: 36px; height: 36px;
+      border-radius: 50%;
+      background: #e5e7eb;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 1.1em;
+      border: 3px solid #e5e7eb;
+      transition: all 0.4s;
+    }
+
+    .step.done .step-dot {
+      background: #667eea;
+      border-color: #667eea;
+      color: white;
+    }
+
+    .step.active .step-dot {
+      background: white;
+      border-color: #667eea;
+      color: #667eea;
+      animation: stepPulse 1.2s infinite;
+    }
+
+    @keyframes stepPulse {
+      0%, 100% { box-shadow: 0 0 0 0 rgba(102,126,234,0.4); }
+      50%       { box-shadow: 0 0 0 7px rgba(102,126,234,0); }
+    }
+
+    .step-label {
+      font-size: 0.75em;
+      color: #aaa;
+      margin-top: 7px;
+      text-align: center;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+    }
+
+    .step.done   .step-label  { color: #667eea; }
+    .step.active .step-label  { color: #333; }
+
+    /* Fill line up to current step */
+    .progress-fill {
+      position: absolute;
+      top: 18px;
+      left: 18px;
+      height: 3px;
+      background: #667eea;
+      z-index: 0;
+      transition: width 0.6s ease;
+    }
+
+    /* ---- Order body ---- */
+    .order-body {
+      padding: 16px 24px 20px;
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 10px 24px;
+      align-items: start;
+    }
+
+    .items-label {
+      font-size: 0.82em;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: #aaa;
+      font-weight: 700;
+      margin-bottom: 4px;
+    }
+
+    .items-list {
+      font-size: 0.93em;
+      color: #444;
+      line-height: 1.6;
+    }
+
+    .total-box {
+      text-align: right;
+    }
+
+    .total-label {
+      font-size: 0.82em;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: #aaa;
+      font-weight: 700;
+    }
+
+    .total-amount {
+      font-size: 1.5em;
+      font-weight: 700;
+      color: #667eea;
+    }
+
+    .pickup-info {
+      font-size: 0.88em;
+      color: #667eea;
+      font-weight: 600;
+      margin-top: 4px;
+    }
+
+    /* ---- Loading skeleton ---- */
+    .skeleton {
+      border-radius: 16px;
+      margin-bottom: 20px;
+      overflow: hidden;
+    }
+
+    .skel-block {
+      height: 20px;
+      background: linear-gradient(90deg, #f0f0f0 25%, #e0e0e0 50%, #f0f0f0 75%);
+      background-size: 200% 100%;
+      animation: shimmer 1.4s infinite;
+      border-radius: 6px;
+      margin-bottom: 10px;
+    }
+
+    @keyframes shimmer {
+      0%   { background-position: 200% 0; }
+      100% { background-position: -200% 0; }
+    }
+
+    /* ---- Toast ---- */
+    .toast {
+      position: fixed;
+      bottom: 28px;
+      right: 28px;
+      background: #333;
+      color: white;
+      padding: 14px 22px;
+      border-radius: 10px;
+      font-weight: 600;
+      opacity: 0;
+      transform: translateY(16px);
+      transition: all 0.4s;
+      z-index: 999;
+      font-size: 0.95em;
+    }
+
+    .toast.show {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    .toast.ready   { background: #22c55e; }
+    .toast.update  { background: #667eea; }
+  </style>
+</head>
+<body>
+
+<div class="container">
+
+  <header>
+    <div>
+      <h1>📦 My Orders</h1>
+      <p>Logged in as <strong>{{ student_name }}</strong> · {{ student_id }}</p>
+    </div>
+    <div class="nav-links">
+      <a href="/">➕ New Order</a>
+      <a href="/student/logout">Logout</a>
+    </div>
+  </header>
+
+  <div class="live-bar">
+    <div class="pulse"></div>
+    Live updates — refreshes every 10 seconds
+    <span id="lastUpdated">Fetching…</span>
+  </div>
+
+  <div class="content" id="ordersContainer">
+    <!-- skeleton while loading -->
+    <div class="skeleton">
+      <div class="skel-block" style="height:80px;margin-bottom:0"></div>
+    </div>
+    <div class="skeleton">
+      <div class="skel-block" style="height:80px;margin-bottom:0"></div>
+    </div>
+  </div>
+
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+  // Status ordering for the progress bar
+  const STATUS_ORDER = ['pending', 'preparing', 'ready', 'picked_up'];
+
+  const STEP_META = [
+    { key: 'pending',   icon: '📋', label: 'Ordered'   },
+    { key: 'preparing', icon: '👨‍🍳', label: 'Preparing' },
+    { key: 'ready',     icon: '✅', label: 'Ready'     },
+    { key: 'picked_up', icon: '🎉', label: 'Picked Up' },
+  ];
+
+  let previousStatuses = {};   // orderId → status, to detect changes
+  let firstLoad = true;
+
+  async function fetchOrders() {
+    try {
+      const res    = await fetch('/my-orders/data');
+      const orders = await res.json();
+      renderOrders(orders);
+      updateTimestamp();
+    } catch(e) {
+      console.error('Failed to fetch orders:', e);
+    }
+  }
+
+  function renderOrders(orders) {
+    const container = document.getElementById('ordersContainer');
+
+    if (orders.length === 0) {
+      container.innerHTML = `
+        <div class="empty-state">
+          <div class="icon">🍽️</div>
+          <h2>No orders yet</h2>
+          <p>Place your first pre-order and track it here!</p>
+          <a href="/">Order Now</a>
+        </div>`;
+      firstLoad = false;
+      return;
+    }
+
+    orders.forEach(order => {
+      const prevStatus = previousStatuses[order.id];
+      const changed    = !firstLoad && prevStatus && prevStatus !== order.status;
+
+      // Notify if status changed to ready
+      if (changed) {
+        const verb = order.status === 'ready'
+          ? `Order #${order.id} is READY for pickup! 🎉`
+          : `Order #${order.id} is now ${order.status.replace('_', ' ')}`;
+        showToast(verb, order.status === 'ready' ? 'ready' : 'update');
+      }
+
+      previousStatuses[order.id] = order.status;
+
+      const stepIndex = STATUS_ORDER.indexOf(order.status);
+      const fillPct   = stepIndex === 0 ? 0
+                      : stepIndex === STATUS_ORDER.length - 1 ? 100
+                      : (stepIndex / (STATUS_ORDER.length - 1)) * 100;
+
+      const stepsHTML = STEP_META.map((step, i) => {
+        const cls = i < stepIndex ? 'done'
+                  : i === stepIndex ? 'active'
+                  : '';
+        return `<div class="step ${cls}">
+          <div class="step-dot">${step.icon}</div>
+          <div class="step-label">${step.label}</div>
+        </div>`;
+      }).join('');
+
+      const cardHTML = `
+        <div class="order-card ${changed ? 'highlight' : ''}" id="order-${order.id}">
+
+          <div class="order-header">
+            <div>
+              <div class="order-id">Order #${order.id}</div>
+              <div class="order-meta">Placed ${formatTime(order.created_at)}</div>
+            </div>
+            <span class="status-badge status-${order.status}">
+              ${order.status.replace('_', ' ')}
+            </span>
+          </div>
+
+          <div class="progress-track">
+            <div class="steps" style="position:relative;">
+              <div class="progress-fill" style="width: calc(${fillPct}% - 36px)"></div>
+              ${stepsHTML}
+            </div>
+          </div>
+
+          <div class="order-body">
+            <div>
+              <div class="items-label">Items</div>
+              <div class="items-list">${order.items || '—'}</div>
+              <div class="pickup-info">🕐 Pickup: ${order.pickup_time}</div>
+            </div>
+            <div class="total-box">
+              <div class="total-label">Total</div>
+              <div class="total-amount">₹${order.total_amount}</div>
+            </div>
+          </div>
+
+        </div>`;
+
+      // Update in-place if card already exists, else insert
+      const existing = document.getElementById(`order-${order.id}`);
+      if (existing) {
+        const tmp = document.createElement('div');
+        tmp.innerHTML = cardHTML;
+        existing.replaceWith(tmp.firstElementChild);
+      } else {
+        // Prepend new cards on first load
+        const tmp = document.createElement('div');
+        tmp.innerHTML = cardHTML;
+        container.prepend(tmp.firstElementChild);
+      }
+    });
+
+    // On first load clear skeletons and do a full render instead
+    if (firstLoad) {
+      container.innerHTML = '';
+      orders.forEach(order => {
+        previousStatuses[order.id] = order.status;
+        const stepIndex = STATUS_ORDER.indexOf(order.status);
+        const fillPct   = stepIndex === 0 ? 0
+                        : stepIndex === STATUS_ORDER.length - 1 ? 100
+                        : (stepIndex / (STATUS_ORDER.length - 1)) * 100;
+        const stepsHTML = STEP_META.map((step, i) => {
+          const cls = i < stepIndex ? 'done' : i === stepIndex ? 'active' : '';
+          return `<div class="step ${cls}">
+            <div class="step-dot">${step.icon}</div>
+            <div class="step-label">${step.label}</div>
+          </div>`;
+        }).join('');
+
+        container.innerHTML += `
+          <div class="order-card" id="order-${order.id}">
+            <div class="order-header">
+              <div>
+                <div class="order-id">Order #${order.id}</div>
+                <div class="order-meta">Placed ${formatTime(order.created_at)}</div>
+              </div>
+              <span class="status-badge status-${order.status}">
+                ${order.status.replace('_', ' ')}
+              </span>
+            </div>
+            <div class="progress-track">
+              <div class="steps" style="position:relative;">
+                <div class="progress-fill" style="width: calc(${fillPct}% - 36px)"></div>
+                ${stepsHTML}
+              </div>
+            </div>
+            <div class="order-body">
+              <div>
+                <div class="items-label">Items</div>
+                <div class="items-list">${order.items || '—'}</div>
+                <div class="pickup-info">🕐 Pickup: ${order.pickup_time}</div>
+              </div>
+              <div class="total-box">
+                <div class="total-label">Total</div>
+                <div class="total-amount">₹${order.total_amount}</div>
+              </div>
+            </div>
+          </div>`;
+      });
+      firstLoad = false;
+    }
+  }
+
+  function formatTime(ts) {
+    if (!ts) return '—';
+    const d = new Date(ts);
+    return isNaN(d) ? ts : d.toLocaleString('en-IN', {
+      day: 'numeric', month: 'short',
+      hour: '2-digit', minute: '2-digit'
+    });
+  }
+
+  function updateTimestamp() {
+    const now = new Date();
+    document.getElementById('lastUpdated').textContent =
+      'Updated ' + now.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  }
+
+  function showToast(msg, type) {
+    const t = document.getElementById('toast');
+    t.textContent = msg;
+    t.className = `toast ${type} show`;
+    setTimeout(() => t.className = 'toast', 4000);
+  }
+
+  // Initial fetch then poll every 10 s
+  fetchOrders();
+  setInterval(fetchOrders, 10000);
+</script>
+
+</body>
+</html>
