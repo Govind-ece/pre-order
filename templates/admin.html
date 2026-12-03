@@ -425,6 +425,7 @@
           <th>Student</th>
           <th>ID</th>
           <th>Phone</th>
+          <th>Location</th>
           <th>Items</th>
           <th>Pickup</th>
           <th>Total</th>
@@ -433,7 +434,7 @@
         </tr>
       </thead>
       <tbody id="ordersBody">
-        <tr><td colspan="9" class="no-orders">Loading orders…</td></tr>
+        <tr><td colspan="10" class="no-orders">Loading orders…</td></tr>
       </tbody>
     </table>
   </div>
@@ -508,7 +509,8 @@
         <td class="student-name">${o.student_name}</td>
         <td>${o.student_id}</td>
         <td>${o.phone}</td>
-        <td class="items-cell" title="${o.items||''}">${o.items||'—'}</td>
+        <td>${o.location || '—'}</td>
+        <td class="items-cell" title="${o.items || ''}">${o.items || '—'}</td>
         <td>${o.pickup_time}</td>
         <td><strong>Rs.${o.total_amount}</strong></td>
         <td>${statusBadge(o.status)}</td>

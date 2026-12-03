@@ -85,6 +85,12 @@ def init_db():
         )
     ''')
 
+    # Add location column to orders if it doesn't exist yet (safe migration)
+    try:
+        cursor.execute('ALTER TABLE orders ADD COLUMN location TEXT DEFAULT ""')
+    except Exception:
+        pass  # column already exists
+
     # Students registration table
     cursor.execute('''
         CREATE TABLE IF NOT EXISTS students (
@@ -276,6 +282,7 @@ def place_order():
     student_id   = data.get('student_id')
     phone        = data.get('phone')
     pickup_time  = data.get('pickup_time')
+    location     = data.get('location', '')
     items        = data.get('items', [])
 
     if not all([student_name, student_id, phone, pickup_time, items]):
@@ -296,8 +303,8 @@ def place_order():
 
     order_time = datetime.now().isoformat()
     cursor.execute(
-        'INSERT INTO orders (student_name, student_id, phone, order_time, pickup_time, total_amount) VALUES (?, ?, ?, ?, ?, ?)',
-        (student_name, student_id, phone, order_time, pickup_time, total_amount)
+        'INSERT INTO orders (student_name, student_id, phone, order_time, pickup_time, total_amount, location) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        (student_name, student_id, phone, order_time, pickup_time, total_amount, location)
     )
     order_id = cursor.lastrowid
 
