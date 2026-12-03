@@ -1,10 +1,37 @@
-from flask import Flask, render_template, request, jsonify
+from flask import Flask, render_template, request, jsonify, session, redirect, url_for
 import sqlite3
 from datetime import datetime
 import os
+from functools import wraps
 
 app = Flask(__name__)
-app.config['SECRET_KEY'] = 'campus-eats-secret-key'
+app.config['SECRET_KEY'] = 'campus-eats-secret-key-2024'
+
+# ----- Admin credentials (change these before deploying) -----
+ADMIN_USERNAME = 'admin'
+ADMIN_PASSWORD = 'admin@123'
+
+
+# ----- Auth decorators -----
+
+def login_required_student(f):
+    """Protect routes that only logged-in students may access."""
+    @wraps(f)
+    def decorated(*args, **kwargs):
+        if session.get('role') != 'student':
+            return redirect(url_for('student_login'))
+        return f(*args, **kwargs)
+    return decorated
+
+
+def login_required_admin(f):
+    """Protect routes that only logged-in admins may access."""
+    @wraps(f)
+    def decorated(*args, **kwargs):
+        if session.get('role') != 'admin':
+            return redirect(url_for('admin_login'))
+        return f(*args, **kwargs)
+    return decorated
 
 DB_PATH = 'food_orders.db'
 
@@ -57,6 +84,17 @@ def init_db():
             FOREIGN KEY (menu_item_id) REFERENCES menu(id)
         )
     ''')
+
+    # Students registration table
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS students (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            student_id TEXT UNIQUE NOT NULL,
+            name TEXT NOT NULL,
+            phone TEXT NOT NULL,
+            password TEXT NOT NULL
+        )
+    ''')
     
     # Insert sample menu items if table is empty
     cursor.execute('SELECT COUNT(*) FROM menu')
@@ -85,18 +123,139 @@ def init_db():
     conn.commit()
     conn.close()
 
-# Routes
+# ----------------------------------------------------------------
+# Student Auth Routes
+# ----------------------------------------------------------------
+
+@app.route('/student/login', methods=['GET', 'POST'])
+def student_login():
+    """Student login page."""
+    if session.get('role') == 'student':
+        return redirect(url_for('index'))
+
+    error = None
+    if request.method == 'POST':
+        sid      = request.form.get('student_id', '').strip()
+        password = request.form.get('password', '').strip()
+
+        conn   = get_db()
+        cursor = conn.cursor()
+        cursor.execute('SELECT * FROM students WHERE student_id = ? AND password = ?', (sid, password))
+        student = cursor.fetchone()
+        conn.close()
+
+        if student:
+            session['role']         = 'student'
+            session['student_id']   = student['student_id']
+            session['student_name'] = student['name']
+            session['phone']        = student['phone']
+            return redirect(url_for('index'))
+        else:
+            error = 'Invalid Student ID or password.'
+
+    return render_template('student_login.html', error=error)
+
+
+@app.route('/student/register', methods=['GET', 'POST'])
+def student_register():
+    """Student registration page."""
+    if session.get('role') == 'student':
+        return redirect(url_for('index'))
+
+    error   = None
+    success = None
+    if request.method == 'POST':
+        name     = request.form.get('name', '').strip()
+        sid      = request.form.get('student_id', '').strip()
+        phone    = request.form.get('phone', '').strip()
+        password = request.form.get('password', '').strip()
+        confirm  = request.form.get('confirm_password', '').strip()
+
+        if not all([name, sid, phone, password, confirm]):
+            error = 'All fields are required.'
+        elif password != confirm:
+            error = 'Passwords do not match.'
+        else:
+            try:
+                conn   = get_db()
+                cursor = conn.cursor()
+                cursor.execute(
+                    'INSERT INTO students (student_id, name, phone, password) VALUES (?, ?, ?, ?)',
+                    (sid, name, phone, password)
+                )
+                conn.commit()
+                conn.close()
+                success = 'Account created! You can now log in.'
+            except sqlite3.IntegrityError:
+                error = 'Student ID already registered.'
+
+    return render_template('student_register.html', error=error, success=success)
+
+
+@app.route('/student/logout')
+def student_logout():
+    session.clear()
+    return redirect(url_for('student_login'))
+
+
+# ----------------------------------------------------------------
+# Admin Auth Routes
+# ----------------------------------------------------------------
+
+@app.route('/admin/login', methods=['GET', 'POST'])
+def admin_login():
+    """Admin login page."""
+    if session.get('role') == 'admin':
+        return redirect(url_for('admin'))
+
+    error = None
+    if request.method == 'POST':
+        username = request.form.get('username', '').strip()
+        password = request.form.get('password', '').strip()
+
+        if username == ADMIN_USERNAME and password == ADMIN_PASSWORD:
+            session['role']     = 'admin'
+            session['username'] = username
+            return redirect(url_for('admin'))
+        else:
+            error = 'Invalid username or password.'
+
+    return render_template('admin_login.html', error=error)
+
+
+@app.route('/admin/logout')
+def admin_logout():
+    session.clear()
+    return redirect(url_for('admin_login'))
+
+
+# ----------------------------------------------------------------
+# Main Routes (protected)
+# ----------------------------------------------------------------
+
 @app.route('/')
+@login_required_student
 def index():
     """Student ordering page"""
-    return render_template('index.html')
+    return render_template('index.html',
+                           student_name=session.get('student_name', ''),
+                           student_id=session.get('student_id', ''),
+                           phone=session.get('phone', ''))
+
 
 @app.route('/admin')
+@login_required_admin
 def admin():
     """Admin dashboard"""
     return render_template('admin.html')
 
+
+# ----------------------------------------------------------------
+# API Routes
+# ----------------------------------------------------------------
+
 @app.route('/menu')
+@login_required_student
 def get_menu():
     """API: Get all available menu items"""
     conn = get_db()
@@ -106,67 +265,95 @@ def get_menu():
     conn.close()
     return jsonify(items)
 
+
 @app.route('/order', methods=['POST'])
+@login_required_student
 def place_order():
     """API: Place a new order"""
     data = request.json
-    
+
     student_name = data.get('student_name')
-    student_id = data.get('student_id')
-    phone = data.get('phone')
-    pickup_time = data.get('pickup_time')
-    items = data.get('items', [])
-    
+    student_id   = data.get('student_id')
+    phone        = data.get('phone')
+    pickup_time  = data.get('pickup_time')
+    items        = data.get('items', [])
+
     if not all([student_name, student_id, phone, pickup_time, items]):
         return jsonify({'error': 'Missing required fields'}), 400
-    
-    conn = get_db()
+
+    conn   = get_db()
     cursor = conn.cursor()
-    
-    # Get menu items and calculate total
-    item_ids = [str(item['id']) for item in items]
+
+    item_ids     = [str(item['id']) for item in items]
     placeholders = ','.join('?' * len(item_ids))
     cursor.execute(f'SELECT * FROM menu WHERE id IN ({placeholders})', item_ids)
     menu_items = {row['id']: dict(row) for row in cursor.fetchall()}
-    
+
     total_amount = sum(
         menu_items[item['id']]['price'] * item['quantity']
         for item in items if item['id'] in menu_items
     )
-    
-    # Insert order
+
     order_time = datetime.now().isoformat()
     cursor.execute(
         'INSERT INTO orders (student_name, student_id, phone, order_time, pickup_time, total_amount) VALUES (?, ?, ?, ?, ?, ?)',
         (student_name, student_id, phone, order_time, pickup_time, total_amount)
     )
     order_id = cursor.lastrowid
-    
-    # Insert order items
+
     for item in items:
         if item['id'] in menu_items:
             cursor.execute(
                 'INSERT INTO order_items (order_id, menu_item_id, quantity, price) VALUES (?, ?, ?, ?)',
                 (order_id, item['id'], item['quantity'], menu_items[item['id']]['price'])
             )
-    
+
     conn.commit()
     conn.close()
-    
-    return jsonify({
-        'success': True,
-        'orderId': order_id,
-        'totalAmount': total_amount
-    })
+
+    return jsonify({'success': True, 'orderId': order_id, 'totalAmount': total_amount})
+
+
+@app.route('/my-orders')
+@login_required_student
+def my_orders():
+    """Student order tracking page."""
+    return render_template('my_orders.html',
+                           student_name=session.get('student_name', ''),
+                           student_id=session.get('student_id', ''))
+
+
+@app.route('/my-orders/data')
+@login_required_student
+def my_orders_data():
+    """API: Return the logged-in student's orders."""
+    sid    = session.get('student_id')
+    conn   = get_db()
+    cursor = conn.cursor()
+    cursor.execute('''
+        SELECT o.*,
+               GROUP_CONCAT(m.name || ' x' || oi.quantity, ', ') as items
+        FROM orders o
+        LEFT JOIN order_items oi ON o.id = oi.order_id
+        LEFT JOIN menu m ON oi.menu_item_id = m.id
+        WHERE o.student_id = ?
+        GROUP BY o.id
+        ORDER BY o.created_at DESC
+    ''', (sid,))
+    orders = [dict(row) for row in cursor.fetchall()]
+    conn.close()
+    return jsonify(orders)
+
 
 @app.route('/admin/orders')
+@login_required_admin
 def get_orders():
     """API: Get all orders with items"""
-    conn = get_db()
+    conn   = get_db()
     cursor = conn.cursor()
-    
+
     cursor.execute('''
-        SELECT o.*, 
+        SELECT o.*,
                GROUP_CONCAT(m.name || ' x' || oi.quantity, ', ') as items
         FROM orders o
         LEFT JOIN order_items oi ON o.id = oi.order_id
@@ -174,42 +361,39 @@ def get_orders():
         GROUP BY o.id
         ORDER BY o.created_at DESC
     ''')
-    
+
     orders = [dict(row) for row in cursor.fetchall()]
     conn.close()
     return jsonify(orders)
 
+
 @app.route('/admin/orders/<int:order_id>/status', methods=['PUT'])
+@login_required_admin
 def update_order_status(order_id):
     """API: Update order status"""
-    data = request.json
+    data   = request.json
     status = data.get('status')
-    
+
     if not status:
         return jsonify({'error': 'Status is required'}), 400
-    
-    conn = get_db()
+
+    conn   = get_db()
     cursor = conn.cursor()
     cursor.execute('UPDATE orders SET status = ? WHERE id = ?', (status, order_id))
     conn.commit()
     conn.close()
-    
+
     return jsonify({'success': True})
 
 if __name__ == '__main__':
-    # Initialize database on first run
-    if not os.path.exists(DB_PATH):
-        print('Initializing database...')
-        init_db()
-    else:
-        # Ensure tables exist
-        init_db()
-    
+    init_db()
+
     print('=' * 60)
     print('Campus Eats - Food Pre-Order System')
     print('=' * 60)
-    print('Student View: http://localhost:5000')
-    print('Admin Panel:  http://localhost:5000/admin')
+    print('Student Login: http://localhost:5000/student/login')
+    print('Admin Login:   http://localhost:5000/admin/login')
+    print(f'Admin creds:   {ADMIN_USERNAME} / {ADMIN_PASSWORD}')
     print('=' * 60)
-    
+
     app.run(debug=True, host='0.0.0.0', port=5000)
