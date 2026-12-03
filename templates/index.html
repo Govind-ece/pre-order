@@ -48,6 +48,9 @@
       text-align: right;
       padding: 10px 30px;
       background: rgba(0,0,0,0.1);
+      display: flex;
+      justify-content: flex-end;
+      gap: 16px;
     }
 
     nav a {
@@ -55,6 +58,12 @@
       text-decoration: none;
       font-weight: 600;
       font-size: 0.95em;
+    }
+
+    nav .logout-btn {
+      background: rgba(255,255,255,0.2);
+      padding: 5px 14px;
+      border-radius: 6px;
     }
 
     .content {
@@ -419,7 +428,11 @@
   <header>
     <h1>🍱 Campus Eats</h1>
     <p>Pre-order your food — skip the queue, pick it up fresh</p>
-    <nav><a href="/admin">Admin Panel →</a></nav>
+    <nav>
+      <span style="color:rgba(255,255,255,0.85);font-size:0.9em;">👤 {{ student_name }}</span>
+      <a href="/my-orders">📦 My Orders</a>
+      <a href="/student/logout" class="logout-btn">Logout</a>
+    </nav>
   </header>
 
   <div class="content">
@@ -431,17 +444,17 @@
         <div class="form-row">
           <div class="form-group">
             <label for="student_name">Full Name</label>
-            <input type="text" id="student_name" placeholder="e.g. Ravi Kumar">
+            <input type="text" id="student_name" placeholder="e.g. Ravi Kumar" value="{{ student_name }}">
           </div>
           <div class="form-group">
             <label for="student_id">Student ID</label>
-            <input type="text" id="student_id" placeholder="e.g. CS2021001">
+            <input type="text" id="student_id" placeholder="e.g. CS2021001" value="{{ student_id }}">
           </div>
         </div>
         <div class="form-row">
           <div class="form-group">
             <label for="phone">Phone Number</label>
-            <input type="tel" id="phone" placeholder="e.g. 9876543210">
+            <input type="tel" id="phone" placeholder="e.g. 9876543210" value="{{ phone }}">
           </div>
           <div class="form-group">
             <label for="pickup_time">Pickup Time</label>
