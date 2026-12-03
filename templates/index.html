@@ -3,519 +3,748 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>College Food Pre-Order System</title>
+  <title>Campus Eats — Pre-Order Food</title>
   <style>
-    * {
-      margin: 0;
-      padding: 0;
-      box-sizing: border-box;
+    *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
+
+    :root {
+      --primary: #667eea;
+      --primary-dark: #764ba2;
+      --success: #22c55e;
+      --danger: #ef4444;
+      --bg: #f4f6fb;
+      --card: #ffffff;
+      --border: #e2e8f0;
+      --text: #1e293b;
+      --muted: #64748b;
+      --radius: 14px;
+      --shadow: 0 4px 20px rgba(102,126,234,0.10);
     }
+
+    html { scroll-behavior: smooth; }
 
     body {
-      font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
-      background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+      font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+      background: var(--bg);
       min-height: 100vh;
-      padding: 20px;
+      color: var(--text);
     }
 
-    .container {
-      max-width: 1200px;
-      margin: 0 auto;
-      background: white;
-      border-radius: 20px;
-      box-shadow: 0 20px 60px rgba(0,0,0,0.3);
-      overflow: hidden;
-    }
-
+    /* ── HEADER ── */
     header {
-      background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+      background: linear-gradient(135deg, var(--primary) 0%, var(--primary-dark) 100%);
       color: white;
-      padding: 30px;
-      text-align: center;
+      padding: 0;
+      position: sticky;
+      top: 0;
+      z-index: 100;
+      box-shadow: 0 2px 16px rgba(102,126,234,0.3);
     }
 
-    header h1 {
-      font-size: 2.5em;
-      margin-bottom: 10px;
-    }
-
-    header p {
-      font-size: 1.1em;
-      opacity: 0.9;
-    }
-
-    nav {
-      text-align: right;
-      padding: 10px 30px;
-      background: rgba(0,0,0,0.1);
+    .header-top {
       display: flex;
-      justify-content: flex-end;
-      gap: 16px;
+      align-items: center;
+      justify-content: space-between;
+      padding: 16px 24px;
+      gap: 12px;
     }
 
-    nav a {
+    .brand { display: flex; align-items: center; gap: 10px; }
+    .brand-icon { font-size: 2em; line-height: 1; }
+    .brand-text h1 { font-size: 1.4em; font-weight: 800; letter-spacing: -0.5px; }
+    .brand-text p  { font-size: 0.78em; opacity: 0.85; margin-top: 1px; }
+
+    .header-nav {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-shrink: 0;
+    }
+
+    .header-nav a {
       color: white;
       text-decoration: none;
       font-weight: 600;
+      font-size: 0.85em;
+      padding: 7px 14px;
+      border-radius: 8px;
+      background: rgba(255,255,255,0.18);
+      white-space: nowrap;
+      transition: background 0.2s;
+    }
+
+    .header-nav a:hover { background: rgba(255,255,255,0.3); }
+
+    /* cart FAB for mobile */
+    .cart-fab {
+      display: none;
+      position: fixed;
+      bottom: 20px;
+      right: 20px;
+      z-index: 200;
+      background: linear-gradient(135deg, var(--primary), var(--primary-dark));
+      color: white;
+      border: none;
+      border-radius: 50px;
+      padding: 14px 20px;
       font-size: 0.95em;
+      font-weight: 700;
+      cursor: pointer;
+      box-shadow: 0 6px 24px rgba(102,126,234,0.5);
+      align-items: center;
+      gap: 8px;
     }
 
-    nav .logout-btn {
-      background: rgba(255,255,255,0.2);
-      padding: 5px 14px;
-      border-radius: 6px;
+    .cart-fab .badge {
+      background: white;
+      color: var(--primary);
+      border-radius: 50%;
+      width: 22px;
+      height: 22px;
+      font-size: 0.8em;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 800;
     }
 
-    .content {
+    /* ── LAYOUT ── */
+    .page {
+      max-width: 1300px;
+      margin: 0 auto;
+      padding: 24px 16px 80px;
       display: grid;
-      grid-template-columns: 1fr 320px;
-      gap: 30px;
-      padding: 30px;
+      grid-template-columns: 1fr 340px;
+      gap: 24px;
+      align-items: start;
     }
 
-    @media (max-width: 768px) {
-      .content {
-        grid-template-columns: 1fr;
-      }
-    }
-
-    .order-form {
-      background: #f8f9fa;
-      padding: 25px;
-      border-radius: 15px;
-      margin-bottom: 30px;
-    }
-
-    .order-form h2 {
+    /* ── FORM CARD ── */
+    .card {
+      background: var(--card);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+      padding: 24px;
       margin-bottom: 20px;
-      color: #333;
-      font-size: 1.4em;
     }
 
-    .form-row {
+    .card-title {
+      font-size: 1.1em;
+      font-weight: 700;
+      color: var(--text);
+      margin-bottom: 18px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .form-grid {
       display: grid;
       grid-template-columns: 1fr 1fr;
-      gap: 15px;
+      gap: 14px;
     }
 
-    @media (max-width: 600px) {
-      .form-row {
-        grid-template-columns: 1fr;
-      }
-    }
-
-    .form-group {
-      margin-bottom: 15px;
-    }
+    .form-group { display: flex; flex-direction: column; gap: 6px; }
 
     label {
-      display: block;
-      margin-bottom: 6px;
+      font-size: 0.85em;
       font-weight: 600;
-      color: #444;
-      font-size: 0.95em;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.4px;
     }
 
     input, select {
-      width: 100%;
       padding: 11px 14px;
-      border: 2px solid #e0e0e0;
-      border-radius: 8px;
-      font-size: 15px;
-      transition: border-color 0.3s;
+      border: 2px solid var(--border);
+      border-radius: 9px;
+      font-size: 0.95em;
+      color: var(--text);
       background: white;
+      transition: border-color 0.2s, box-shadow 0.2s;
+      width: 100%;
     }
 
     input:focus, select:focus {
       outline: none;
-      border-color: #667eea;
+      border-color: var(--primary);
+      box-shadow: 0 0 0 3px rgba(102,126,234,0.12);
     }
 
-    .menu-section h2 {
-      color: #333;
-      margin-bottom: 15px;
-      font-size: 1.5em;
+    input::placeholder { color: #b0b8c9; }
+
+    /* ── MENU SECTION ── */
+    .menu-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+
+    .menu-title { font-size: 1.15em; font-weight: 700; }
+
+    .item-count {
+      font-size: 0.82em;
+      color: var(--muted);
+      background: #f1f5f9;
+      padding: 4px 10px;
+      border-radius: 20px;
     }
 
     .category-filter {
       display: flex;
       gap: 8px;
-      margin-bottom: 20px;
       flex-wrap: wrap;
+      margin-bottom: 18px;
     }
 
     .filter-btn {
-      padding: 8px 18px;
-      border: 2px solid #667eea;
+      padding: 7px 16px;
+      border: 2px solid var(--border);
       background: white;
-      color: #667eea;
-      border-radius: 25px;
+      color: var(--muted);
+      border-radius: 50px;
       cursor: pointer;
       font-weight: 600;
-      font-size: 0.9em;
-      transition: all 0.3s;
+      font-size: 0.82em;
+      transition: all 0.2s;
+      white-space: nowrap;
     }
 
     .filter-btn.active, .filter-btn:hover {
-      background: #667eea;
+      border-color: var(--primary);
+      background: var(--primary);
       color: white;
     }
 
     .menu-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
-      gap: 18px;
-      margin-bottom: 30px;
+      grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+      gap: 16px;
     }
 
     .menu-card {
-      background: white;
-      border: 2px solid #e0e0e0;
-      border-radius: 14px;
-      padding: 18px;
-      transition: all 0.3s;
+      background: var(--card);
+      border: 2px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px;
+      transition: all 0.25s;
+      cursor: default;
+      position: relative;
     }
 
     .menu-card:hover {
-      transform: translateY(-4px);
-      box-shadow: 0 8px 20px rgba(0,0,0,0.1);
-      border-color: #667eea;
+      border-color: var(--primary);
+      transform: translateY(-3px);
+      box-shadow: 0 8px 24px rgba(102,126,234,0.14);
     }
 
-    .menu-card .category-tag {
+    .menu-card.in-cart {
+      border-color: var(--primary);
+      background: #f5f3ff;
+    }
+
+    .cat-tag {
       display: inline-block;
-      padding: 4px 11px;
-      background: #e0e7ff;
-      color: #667eea;
-      border-radius: 12px;
-      font-size: 0.8em;
-      font-weight: 600;
+      padding: 3px 10px;
+      background: #ede9fe;
+      color: var(--primary);
+      border-radius: 20px;
+      font-size: 0.75em;
+      font-weight: 700;
       margin-bottom: 10px;
+      text-transform: uppercase;
+      letter-spacing: 0.3px;
     }
 
     .menu-card h3 {
-      color: #222;
-      margin-bottom: 6px;
-      font-size: 1.05em;
-    }
-
-    .menu-card p {
-      color: #777;
-      font-size: 0.88em;
-      margin-bottom: 12px;
-      line-height: 1.4;
-    }
-
-    .menu-card .price {
-      font-size: 1.25em;
-      color: #667eea;
+      font-size: 0.98em;
       font-weight: 700;
-      margin-bottom: 12px;
+      margin-bottom: 5px;
+      line-height: 1.3;
     }
 
-    .qty-control {
+    .menu-card .desc {
+      font-size: 0.82em;
+      color: var(--muted);
+      line-height: 1.4;
+      margin-bottom: 12px;
+      min-height: 36px;
+    }
+
+    .price-row {
       display: flex;
       align-items: center;
-      gap: 12px;
+      justify-content: space-between;
+      margin-bottom: 12px;
+    }
+
+    .price {
+      font-size: 1.15em;
+      font-weight: 800;
+      color: var(--primary);
+    }
+
+    .qty-wrap {
+      display: flex;
+      align-items: center;
+      gap: 10px;
     }
 
     .qty-btn {
-      width: 32px;
-      height: 32px;
-      border: 2px solid #667eea;
+      width: 30px;
+      height: 30px;
+      border: 2px solid var(--primary);
       background: white;
-      color: #667eea;
+      color: var(--primary);
       border-radius: 50%;
-      font-size: 1.1em;
+      font-size: 1em;
+      font-weight: 800;
       cursor: pointer;
       display: flex;
       align-items: center;
       justify-content: center;
-      transition: all 0.3s;
-      font-weight: 700;
+      transition: all 0.2s;
+      line-height: 1;
+      touch-action: manipulation;
     }
 
-    .qty-btn:hover {
-      background: #667eea;
-      color: white;
-    }
+    .qty-btn:hover, .qty-btn:active { background: var(--primary); color: white; }
 
-    .qty-display {
-      font-weight: 700;
-      font-size: 1.1em;
-      min-width: 24px;
+    .qty-num {
+      font-weight: 800;
+      font-size: 1em;
+      min-width: 20px;
       text-align: center;
     }
 
-    .sidebar {
-      position: relative;
-    }
+    /* ── CART SIDEBAR ── */
+    .sidebar { position: relative; }
 
     .cart-box {
-      background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+      background: linear-gradient(145deg, var(--primary) 0%, var(--primary-dark) 100%);
       color: white;
-      padding: 25px;
-      border-radius: 16px;
+      border-radius: 18px;
+      padding: 22px;
       position: sticky;
-      top: 20px;
+      top: 90px;
+      box-shadow: 0 8px 32px rgba(102,126,234,0.35);
     }
 
-    .cart-box h3 {
-      margin-bottom: 15px;
-      font-size: 1.4em;
+    .cart-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 16px;
     }
 
-    .cart-items {
-      max-height: 300px;
+    .cart-head h3 { font-size: 1.1em; font-weight: 800; }
+
+    .cart-count {
+      background: white;
+      color: var(--primary);
+      border-radius: 20px;
+      padding: 2px 10px;
+      font-size: 0.8em;
+      font-weight: 800;
+    }
+
+    .cart-scroll {
+      max-height: 260px;
       overflow-y: auto;
-      margin-bottom: 15px;
+      margin-bottom: 14px;
+      scrollbar-width: thin;
+      scrollbar-color: rgba(255,255,255,0.3) transparent;
     }
 
-    .cart-items::-webkit-scrollbar {
-      width: 4px;
-    }
-    .cart-items::-webkit-scrollbar-thumb {
-      background: rgba(255,255,255,0.4);
-      border-radius: 2px;
-    }
+    .cart-scroll::-webkit-scrollbar { width: 4px; }
+    .cart-scroll::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.3); border-radius: 2px; }
 
     .cart-row {
-      display: flex;
-      justify-content: space-between;
+      display: grid;
+      grid-template-columns: 1fr auto auto;
+      gap: 8px;
       align-items: center;
       padding: 9px 0;
-      border-bottom: 1px solid rgba(255,255,255,0.25);
-      font-size: 0.95em;
+      border-bottom: 1px solid rgba(255,255,255,0.18);
+      font-size: 0.88em;
     }
 
-    .cart-row span:first-child {
-      flex: 1;
-    }
+    .cart-row:last-child { border-bottom: none; }
+
+    .cart-name { font-weight: 600; }
+    .cart-qty  { opacity: 0.8; font-size: 0.85em; }
+    .cart-sub  { font-weight: 700; text-align: right; }
 
     .cart-empty {
-      opacity: 0.7;
-      font-style: italic;
       text-align: center;
-      padding: 20px 0;
+      padding: 24px 0;
+      opacity: 0.6;
+      font-size: 0.9em;
+      font-style: italic;
     }
 
-    .cart-total {
-      font-size: 1.4em;
-      font-weight: 700;
+    .cart-divider {
+      height: 1px;
+      background: rgba(255,255,255,0.3);
+      margin: 12px 0;
+    }
+
+    .cart-total-row {
       display: flex;
       justify-content: space-between;
-      padding-top: 15px;
-      border-top: 2px solid rgba(255,255,255,0.5);
-      margin-bottom: 20px;
+      font-size: 1.25em;
+      font-weight: 800;
+      margin-bottom: 16px;
     }
 
-    .place-order-btn {
+    .order-btn {
       width: 100%;
       padding: 14px;
       background: white;
-      color: #667eea;
+      color: var(--primary);
       border: none;
-      border-radius: 10px;
+      border-radius: 11px;
       font-size: 1em;
-      font-weight: 700;
+      font-weight: 800;
       cursor: pointer;
-      transition: all 0.3s;
+      transition: all 0.25s;
     }
 
-    .place-order-btn:hover {
-      transform: scale(1.03);
-      box-shadow: 0 5px 15px rgba(0,0,0,0.2);
+    .order-btn:hover:not(:disabled) {
+      transform: scale(1.02);
+      box-shadow: 0 4px 16px rgba(0,0,0,0.2);
     }
 
-    .place-order-btn:disabled {
-      opacity: 0.5;
-      cursor: not-allowed;
-      transform: none;
+    .order-btn:disabled { opacity: 0.45; cursor: not-allowed; transform: none; }
+
+    /* ── MOBILE CART DRAWER ── */
+    .cart-drawer-overlay {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: rgba(0,0,0,0.45);
+      z-index: 150;
     }
 
+    .cart-drawer {
+      position: fixed;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      z-index: 160;
+      background: white;
+      border-radius: 20px 20px 0 0;
+      padding: 24px 20px;
+      transform: translateY(100%);
+      transition: transform 0.35s cubic-bezier(0.32,0.72,0,1);
+      max-height: 85vh;
+      overflow-y: auto;
+    }
+
+    .cart-drawer.open { transform: translateY(0); }
+
+    .drawer-handle {
+      width: 40px;
+      height: 4px;
+      background: #cbd5e1;
+      border-radius: 2px;
+      margin: 0 auto 20px;
+    }
+
+    .drawer-title {
+      font-size: 1.15em;
+      font-weight: 800;
+      margin-bottom: 16px;
+      color: var(--text);
+    }
+
+    .drawer-cart-row {
+      display: grid;
+      grid-template-columns: 1fr auto auto;
+      gap: 8px;
+      align-items: center;
+      padding: 10px 0;
+      border-bottom: 1px solid var(--border);
+      font-size: 0.9em;
+    }
+
+    .drawer-total {
+      display: flex;
+      justify-content: space-between;
+      font-size: 1.15em;
+      font-weight: 800;
+      padding: 14px 0;
+      color: var(--text);
+    }
+
+    .drawer-order-btn {
+      width: 100%;
+      padding: 15px;
+      background: linear-gradient(135deg, var(--primary), var(--primary-dark));
+      color: white;
+      border: none;
+      border-radius: 12px;
+      font-size: 1.05em;
+      font-weight: 800;
+      cursor: pointer;
+      margin-top: 4px;
+    }
+
+    .drawer-order-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+    /* ── TOAST ── */
     .toast {
       position: fixed;
-      bottom: 30px;
-      right: 30px;
-      background: #333;
+      bottom: 90px;
+      left: 50%;
+      transform: translateX(-50%) translateY(20px);
+      background: #1e293b;
       color: white;
-      padding: 16px 24px;
-      border-radius: 10px;
+      padding: 12px 22px;
+      border-radius: 50px;
       font-weight: 600;
+      font-size: 0.9em;
       opacity: 0;
-      transform: translateY(20px);
-      transition: all 0.4s;
+      transition: all 0.35s;
       z-index: 999;
-      max-width: 350px;
+      white-space: nowrap;
+      pointer-events: none;
     }
 
-    .toast.show {
-      opacity: 1;
-      transform: translateY(0);
-    }
+    .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+    .toast.success { background: var(--success); }
+    .toast.error   { background: var(--danger); }
 
-    .toast.success { background: #22c55e; }
-    .toast.error   { background: #ef4444; }
-
-    .modal-overlay {
+    /* ── SUCCESS MODAL ── */
+    .modal-backdrop {
       display: none;
       position: fixed;
       inset: 0;
       background: rgba(0,0,0,0.5);
-      z-index: 1000;
+      z-index: 300;
       align-items: center;
       justify-content: center;
+      padding: 16px;
     }
 
-    .modal-overlay.open {
-      display: flex;
-    }
+    .modal-backdrop.open { display: flex; }
 
     .modal {
       background: white;
       border-radius: 20px;
-      padding: 40px;
+      padding: 36px 28px;
       text-align: center;
-      max-width: 420px;
-      width: 90%;
+      max-width: 400px;
+      width: 100%;
       animation: popIn 0.3s ease;
     }
 
     @keyframes popIn {
-      from { transform: scale(0.8); opacity: 0; }
-      to   { transform: scale(1);   opacity: 1; }
+      from { transform: scale(0.85); opacity: 0; }
+      to   { transform: scale(1);    opacity: 1; }
     }
 
-    .modal .check {
-      font-size: 4em;
-      margin-bottom: 15px;
-    }
+    .modal-icon { font-size: 3.5em; margin-bottom: 12px; }
+    .modal h2   { color: var(--success); font-size: 1.5em; margin-bottom: 8px; }
+    .modal p    { color: var(--muted); line-height: 1.6; margin-bottom: 6px; font-size: 0.95em; }
 
-    .modal h2 {
-      color: #22c55e;
-      margin-bottom: 10px;
-    }
-
-    .modal p {
-      color: #555;
-      margin-bottom: 8px;
-      line-height: 1.6;
-    }
-
-    .modal .order-id {
-      font-size: 1.5em;
-      font-weight: 700;
-      color: #667eea;
-      margin: 15px 0;
+    .modal-order-id {
+      font-size: 1.6em;
+      font-weight: 800;
+      color: var(--primary);
+      margin: 14px 0;
     }
 
     .modal-btn {
-      margin-top: 20px;
-      padding: 12px 30px;
-      background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+      margin-top: 18px;
+      padding: 12px 32px;
+      background: linear-gradient(135deg, var(--primary), var(--primary-dark));
       color: white;
       border: none;
       border-radius: 10px;
       font-size: 1em;
-      font-weight: 600;
+      font-weight: 700;
       cursor: pointer;
+    }
+
+    /* ── RESPONSIVE ── */
+    @media (max-width: 1024px) {
+      .page { grid-template-columns: 1fr 300px; gap: 18px; }
+    }
+
+    @media (max-width: 768px) {
+      .page {
+        grid-template-columns: 1fr;
+        padding: 16px 12px 100px;
+      }
+
+      .sidebar { display: none; }
+      .cart-fab { display: flex; }
+
+      .brand-text p { display: none; }
+      .brand-text h1 { font-size: 1.2em; }
+
+      .form-grid { grid-template-columns: 1fr; }
+
+      .menu-grid { grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 12px; }
+      .menu-card { padding: 13px; }
+      .menu-card .desc { display: none; }
+
+      .card { padding: 16px; }
+    }
+
+    @media (max-width: 480px) {
+      .header-top { padding: 12px 14px; }
+      .menu-grid  { grid-template-columns: 1fr 1fr; gap: 10px; }
+      .category-filter { gap: 6px; }
+      .filter-btn { padding: 6px 12px; font-size: 0.78em; }
+    }
+
+    @media (max-width: 360px) {
+      .menu-grid { grid-template-columns: 1fr; }
     }
   </style>
 </head>
 <body>
 
-<div class="container">
-  <header>
-    <h1>🍱 Campus Eats</h1>
-    <p>Pre-order your food — skip the queue, pick it up fresh</p>
-    <nav>
-      <span style="color:rgba(255,255,255,0.85);font-size:0.9em;">👤 {{ student_name }}</span>
-      <a href="/my-orders">📦 My Orders</a>
-      <a href="/student/logout" class="logout-btn">Logout</a>
+<!-- HEADER -->
+<header>
+  <div class="header-top">
+    <div class="brand">
+      <div class="brand-icon">🍱</div>
+      <div class="brand-text">
+        <h1>Campus Eats</h1>
+        <p>Pre-order &amp; skip the queue</p>
+      </div>
+    </div>
+    <nav class="header-nav">
+      <a href="/admin">Admin Panel</a>
     </nav>
-  </header>
+  </div>
+</header>
 
-  <div class="content">
-    <div class="main-panel">
+<!-- PAGE GRID -->
+<div class="page">
 
-      <!-- Student Details -->
-      <div class="order-form">
-        <h2>Your Details</h2>
-        <div class="form-row">
-          <div class="form-group">
-            <label for="student_name">Full Name</label>
-            <input type="text" id="student_name" placeholder="e.g. Ravi Kumar" value="{{ student_name }}">
-          </div>
-          <div class="form-group">
-            <label for="student_id">Student ID</label>
-            <input type="text" id="student_id" placeholder="e.g. CS2021001" value="{{ student_id }}">
-          </div>
+  <!-- LEFT: FORM + MENU -->
+  <div>
+
+    <!-- Student Details Card -->
+    <div class="card">
+      <div class="card-title">
+        <span>📋</span> Your Details
+      </div>
+      <div class="form-grid">
+        <div class="form-group">
+          <label for="student_name">Full Name</label>
+          <input type="text" id="student_name" placeholder="e.g. Ravi Kumar" autocomplete="name">
         </div>
-        <div class="form-row">
-          <div class="form-group">
-            <label for="phone">Phone Number</label>
-            <input type="tel" id="phone" placeholder="e.g. 9876543210" value="{{ phone }}">
-          </div>
-          <div class="form-group">
-            <label for="pickup_time">Pickup Time</label>
-            <select id="pickup_time">
-              <option value="">-- Select Time --</option>
+        <div class="form-group">
+          <label for="student_id">Student ID</label>
+          <input type="text" id="student_id" placeholder="e.g. CS2021001" autocomplete="off">
+        </div>
+        <div class="form-group">
+          <label for="phone">Phone Number</label>
+          <input type="tel" id="phone" placeholder="e.g. 9876543210" autocomplete="tel">
+        </div>
+        <div class="form-group">
+          <label for="pickup_time">Pickup Time</label>
+          <select id="pickup_time">
+            <option value="">-- Select Pickup Time --</option>
+            <optgroup label="Morning">
               <option value="8:00 AM">8:00 AM</option>
               <option value="8:30 AM">8:30 AM</option>
               <option value="9:00 AM">9:00 AM</option>
               <option value="9:30 AM">9:30 AM</option>
               <option value="10:00 AM">10:00 AM</option>
               <option value="10:30 AM">10:30 AM</option>
+            </optgroup>
+            <optgroup label="Afternoon">
               <option value="12:00 PM">12:00 PM</option>
               <option value="12:30 PM">12:30 PM</option>
               <option value="1:00 PM">1:00 PM</option>
               <option value="1:30 PM">1:30 PM</option>
               <option value="2:00 PM">2:00 PM</option>
+            </optgroup>
+            <optgroup label="Evening">
               <option value="4:00 PM">4:00 PM</option>
               <option value="4:30 PM">4:30 PM</option>
               <option value="5:00 PM">5:00 PM</option>
-            </select>
-          </div>
+            </optgroup>
+          </select>
         </div>
       </div>
-
-      <!-- Menu -->
-      <div class="menu-section">
-        <h2>Menu</h2>
-        <div class="category-filter" id="categoryFilter"></div>
-        <div class="menu-grid" id="menuGrid">
-          <p style="color:#888">Loading menu...</p>
-        </div>
-      </div>
-
     </div>
 
-    <!-- Sidebar Cart -->
-    <div class="sidebar">
-      <div class="cart-box">
-        <h3>🛒 Your Order</h3>
-        <div class="cart-items" id="cartItems">
-          <div class="cart-empty">No items added yet</div>
-        </div>
-        <div class="cart-total">
-          <span>Total</span>
-          <span id="cartTotal">₹0</span>
-        </div>
-        <button class="place-order-btn" id="placeOrderBtn" onclick="placeOrder()" disabled>
-          Place Pre-Order
-        </button>
+    <!-- Menu Section -->
+    <div class="card">
+      <div class="menu-header">
+        <div class="menu-title">📖 Menu</div>
+        <span class="item-count" id="itemCountLabel">Loading...</span>
       </div>
+      <div class="category-filter" id="categoryFilter"></div>
+      <div class="menu-grid" id="menuGrid">
+        <p style="color:var(--muted);grid-column:1/-1;padding:20px 0;">Loading menu…</p>
+      </div>
+    </div>
+
+  </div>
+
+  <!-- RIGHT: CART SIDEBAR (desktop only) -->
+  <div class="sidebar">
+    <div class="cart-box">
+      <div class="cart-head">
+        <h3>Your Order</h3>
+        <span class="cart-count" id="cartCount">0 items</span>
+      </div>
+      <div class="cart-scroll" id="cartItems">
+        <div class="cart-empty">No items added yet</div>
+      </div>
+      <div class="cart-divider"></div>
+      <div class="cart-total-row">
+        <span>Total</span>
+        <span id="cartTotal">₹0</span>
+      </div>
+      <button class="order-btn" id="placeOrderBtn" onclick="placeOrder()" disabled>
+        Place Pre-Order
+      </button>
     </div>
   </div>
+
 </div>
 
-<!-- Success Modal -->
-<div class="modal-overlay" id="successModal">
+<!-- MOBILE CART FAB -->
+<button class="cart-fab" id="cartFab" onclick="openDrawer()">
+  <span>View Order</span>
+  <span class="badge" id="fabBadge">0</span>
+</button>
+
+<!-- MOBILE CART DRAWER -->
+<div class="cart-drawer-overlay" id="drawerOverlay" onclick="closeDrawer()"></div>
+<div class="cart-drawer" id="cartDrawer">
+  <div class="drawer-handle"></div>
+  <div class="drawer-title">Your Order</div>
+  <div id="drawerCartItems">
+    <div style="text-align:center;color:var(--muted);padding:20px 0;">No items added yet</div>
+  </div>
+  <div class="drawer-total" id="drawerTotal">
+    <span>Total</span><span>₹0</span>
+  </div>
+  <button class="drawer-order-btn" id="drawerOrderBtn" onclick="placeOrder(true)" disabled>
+    Place Pre-Order
+  </button>
+</div>
+
+<!-- SUCCESS MODAL -->
+<div class="modal-backdrop" id="successModal">
   <div class="modal">
-    <div class="check">✅</div>
+    <div class="modal-icon">✅</div>
     <h2>Order Placed!</h2>
-    <p>Your food will be ready at the counter by your chosen pickup time.</p>
-    <div class="order-id" id="modalOrderId">#0000</div>
+    <p>Your food will be ready by your chosen pickup time. Show this order ID at the counter.</p>
+    <div class="modal-order-id" id="modalOrderId">#0000</div>
     <p id="modalDetails"></p>
     <button class="modal-btn" onclick="closeModal()">Done</button>
   </div>
@@ -528,17 +757,22 @@
   let cart = {};
   let activeCategory = 'All';
 
+  /* ── Load menu ── */
   async function loadMenu() {
-    const res = await fetch('/menu');
-    menu = await res.json();
-    renderCategories();
-    renderMenu();
+    try {
+      const res = await fetch('/menu');
+      menu = await res.json();
+      renderCategories();
+      renderMenu();
+    } catch(e) {
+      document.getElementById('menuGrid').innerHTML =
+        '<p style="color:var(--danger);grid-column:1/-1">Failed to load menu. Please refresh.</p>';
+    }
   }
 
   function renderCategories() {
     const categories = ['All', ...new Set(menu.map(i => i.category))];
-    const container = document.getElementById('categoryFilter');
-    container.innerHTML = categories.map(c =>
+    document.getElementById('categoryFilter').innerHTML = categories.map(c =>
       `<button class="filter-btn ${c === activeCategory ? 'active' : ''}" onclick="filterCategory('${c}')">${c}</button>`
     ).join('');
   }
@@ -551,86 +785,112 @@
 
   function renderMenu() {
     const filtered = activeCategory === 'All' ? menu : menu.filter(i => i.category === activeCategory);
-    const grid = document.getElementById('menuGrid');
-    grid.innerHTML = filtered.map(item => `
-      <div class="menu-card" id="card-${item.id}">
-        <span class="category-tag">${item.category}</span>
-        <h3>${item.name}</h3>
-        <p>${item.description}</p>
-        <div class="price">₹${item.price}</div>
-        <div class="qty-control">
-          <button class="qty-btn" onclick="changeQty(${item.id}, -1)">−</button>
-          <span class="qty-display" id="qty-${item.id}">${cart[item.id] || 0}</span>
-          <button class="qty-btn" onclick="changeQty(${item.id}, 1)">+</button>
-        </div>
-      </div>
-    `).join('');
+    document.getElementById('itemCountLabel').textContent = `${filtered.length} items`;
+    document.getElementById('menuGrid').innerHTML = filtered.length === 0
+      ? '<p style="color:var(--muted);grid-column:1/-1;padding:20px 0;">No items in this category.</p>'
+      : filtered.map(item => `
+          <div class="menu-card ${cart[item.id] ? 'in-cart' : ''}" id="card-${item.id}">
+            <span class="cat-tag">${item.category}</span>
+            <h3>${item.name}</h3>
+            <p class="desc">${item.description}</p>
+            <div class="price-row">
+              <span class="price">&#8377;${item.price}</span>
+            </div>
+            <div class="qty-wrap">
+              <button class="qty-btn" onclick="changeQty(${item.id}, -1)">&#8722;</button>
+              <span class="qty-num" id="qty-${item.id}">${cart[item.id] || 0}</span>
+              <button class="qty-btn" onclick="changeQty(${item.id}, 1)">&#43;</button>
+            </div>
+          </div>
+        `).join('');
   }
 
+  /* ── Cart logic ── */
   function changeQty(id, delta) {
-    const current = cart[id] || 0;
-    const next = current + delta;
-    if (next <= 0) {
-      delete cart[id];
-    } else {
-      cart[id] = next;
-    }
-    const qtyEl = document.getElementById(`qty-${id}`);
-    if (qtyEl) qtyEl.textContent = cart[id] || 0;
+    const next = (cart[id] || 0) + delta;
+    if (next <= 0) delete cart[id]; else cart[id] = next;
+    const el = document.getElementById(`qty-${id}`);
+    if (el) el.textContent = cart[id] || 0;
+    const card = document.getElementById(`card-${id}`);
+    if (card) card.classList.toggle('in-cart', !!cart[id]);
     updateCart();
   }
 
   function updateCart() {
-    const cartItemsEl = document.getElementById('cartItems');
-    const totalEl = document.getElementById('cartTotal');
-    const btn = document.getElementById('placeOrderBtn');
     const keys = Object.keys(cart).filter(id => cart[id] > 0);
+    const total = keys.reduce((s, id) => s + (menu.find(m => m.id == id)?.price || 0) * cart[id], 0);
+    const count = keys.reduce((s, id) => s + cart[id], 0);
 
-    if (keys.length === 0) {
-      cartItemsEl.innerHTML = '<div class="cart-empty">No items added yet</div>';
-      totalEl.textContent = '₹0';
-      btn.disabled = true;
-      return;
-    }
+    // Desktop sidebar
+    const btn = document.getElementById('placeOrderBtn');
+    document.getElementById('cartCount').textContent = `${count} item${count !== 1 ? 's' : ''}`;
+    document.getElementById('cartTotal').textContent = `\u20B9${total}`;
+    document.getElementById('cartItems').innerHTML = keys.length === 0
+      ? '<div class="cart-empty">No items added yet</div>'
+      : keys.map(id => {
+          const item = menu.find(m => m.id == id);
+          return `<div class="cart-row">
+            <span class="cart-name">${item.name}</span>
+            <span class="cart-qty">\u00D7${cart[id]}</span>
+            <span class="cart-sub">\u20B9${item.price * cart[id]}</span>
+          </div>`;
+        }).join('');
+    btn.disabled = keys.length === 0;
 
-    let total = 0;
-    cartItemsEl.innerHTML = keys.map(id => {
-      const item = menu.find(m => m.id == id);
-      const subtotal = item.price * cart[id];
-      total += subtotal;
-      return `<div class="cart-row">
-        <span>${item.name}</span>
-        <span>×${cart[id]}</span>
-        <span>₹${subtotal}</span>
-      </div>`;
-    }).join('');
+    // Mobile FAB + drawer
+    const fab = document.getElementById('cartFab');
+    document.getElementById('fabBadge').textContent = count;
+    fab.style.display = count > 0 ? 'flex' : 'none';
 
-    totalEl.textContent = `₹${total}`;
-    btn.disabled = false;
+    document.getElementById('drawerOrderBtn').disabled = keys.length === 0;
+    document.getElementById('drawerTotal').innerHTML =
+      `<span>Total</span><span style="color:var(--primary)"><strong>\u20B9${total}</strong></span>`;
+    document.getElementById('drawerCartItems').innerHTML = keys.length === 0
+      ? '<div style="text-align:center;color:var(--muted);padding:20px 0;">No items added yet</div>'
+      : keys.map(id => {
+          const item = menu.find(m => m.id == id);
+          return `<div class="drawer-cart-row">
+            <span style="font-weight:600">${item.name}</span>
+            <span style="color:var(--muted)">\u00D7${cart[id]}</span>
+            <span style="font-weight:700">\u20B9${item.price * cart[id]}</span>
+          </div>`;
+        }).join('');
   }
 
-  async function placeOrder() {
-    const name = document.getElementById('student_name').value.trim();
-    const sid  = document.getElementById('student_id').value.trim();
-    const phone = document.getElementById('phone').value.trim();
+  /* ── Drawer (mobile) ── */
+  function openDrawer() {
+    document.getElementById('cartDrawer').classList.add('open');
+    document.getElementById('drawerOverlay').style.display = 'block';
+    document.body.style.overflow = 'hidden';
+  }
+
+  function closeDrawer() {
+    document.getElementById('cartDrawer').classList.remove('open');
+    document.getElementById('drawerOverlay').style.display = 'none';
+    document.body.style.overflow = '';
+  }
+
+  /* ── Place order ── */
+  async function placeOrder(fromDrawer = false) {
+    const name   = document.getElementById('student_name').value.trim();
+    const sid    = document.getElementById('student_id').value.trim();
+    const phone  = document.getElementById('phone').value.trim();
     const pickup = document.getElementById('pickup_time').value;
 
     if (!name || !sid || !phone || !pickup) {
-      showToast('Please fill in all your details and pick a time.', 'error');
+      if (fromDrawer) closeDrawer();
+      showToast('Fill in all your details and choose a pickup time.', 'error');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
 
     const keys = Object.keys(cart).filter(id => cart[id] > 0);
-    if (keys.length === 0) {
-      showToast('Add at least one item to your order.', 'error');
-      return;
-    }
+    if (!keys.length) { showToast('Add at least one item first.', 'error'); return; }
 
     const items = keys.map(id => ({ id: parseInt(id), quantity: cart[id] }));
-
-    const btn = document.getElementById('placeOrderBtn');
+    const btn = fromDrawer ? document.getElementById('drawerOrderBtn') : document.getElementById('placeOrderBtn');
     btn.disabled = true;
-    btn.textContent = 'Placing...';
+    btn.textContent = 'Placing…';
 
     try {
       const res = await fetch('/order', {
@@ -641,9 +901,10 @@
       const data = await res.json();
 
       if (data.success) {
+        if (fromDrawer) closeDrawer();
         document.getElementById('modalOrderId').textContent = `Order #${data.orderId}`;
         document.getElementById('modalDetails').textContent =
-          `Pickup at ${pickup} · Total: ₹${data.totalAmount}`;
+          `Pickup at ${pickup} \u00B7 Total: \u20B9${data.totalAmount}`;
         document.getElementById('successModal').classList.add('open');
         cart = {};
         renderMenu();
@@ -661,10 +922,9 @@
 
   function closeModal() {
     document.getElementById('successModal').classList.remove('open');
-    document.getElementById('student_name').value = '';
-    document.getElementById('student_id').value = '';
-    document.getElementById('phone').value = '';
-    document.getElementById('pickup_time').value = '';
+    ['student_name','student_id','phone','pickup_time'].forEach(id => {
+      document.getElementById(id).value = '';
+    });
   }
 
   function showToast(msg, type = 'success') {
