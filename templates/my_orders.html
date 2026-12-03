@@ -471,7 +471,7 @@
             <div>
               <div class="items-label">Items</div>
               <div class="items-list">${order.items || '—'}</div>
-              <div class="pickup-info">🕐 Pickup: ${order.pickup_time}</div>
+              <div class="pickup-info">🕐 Pickup: ${order.pickup_time}${order.location ? ' &nbsp;·&nbsp; 📍 ' + order.location : ''}</div>
             </div>
             <div class="total-box">
               <div class="total-label">Total</div>
@@ -533,7 +533,7 @@
               <div>
                 <div class="items-label">Items</div>
                 <div class="items-list">${order.items || '—'}</div>
-                <div class="pickup-info">🕐 Pickup: ${order.pickup_time}</div>
+                <div class="pickup-info">🕐 Pickup: ${order.pickup_time}${order.location ? ' &nbsp;·&nbsp; 📍 ' + order.location : ''}</div>
               </div>
               <div class="total-box">
                 <div class="total-label">Total</div>
