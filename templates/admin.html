@@ -223,6 +223,7 @@
         <th>Student</th>
         <th>ID</th>
         <th>Phone</th>
+        <th>Location</th>
         <th>Items</th>
         <th>Pickup</th>
         <th>Total</th>
@@ -288,6 +289,7 @@
         <td>${o.student_name}</td>
         <td>${o.student_id}</td>
         <td>${o.phone}</td>
+        <td>${o.location || '—'}</td>
         <td class="items-cell" title="${o.items || ''}">${o.items || '—'}</td>
         <td>${o.pickup_time}</td>
         <td><strong>₹${o.total_amount}</strong></td>

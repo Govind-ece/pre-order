@@ -477,6 +477,56 @@
             </select>
           </div>
         </div>
+
+        <!-- Location -->
+        <div class="form-row">
+          <div class="form-group">
+            <label for="lpu_block">LPU Block</label>
+            <select id="lpu_block" onchange="updateBuildings()">
+              <option value="">-- Select Block --</option>
+              <option value="Block 1">Block 1</option>
+              <option value="Block 2">Block 2</option>
+              <option value="Block 3">Block 3</option>
+              <option value="Block 4">Block 4</option>
+              <option value="Block 5">Block 5</option>
+              <option value="Block 6">Block 6</option>
+              <option value="Block 7">Block 7</option>
+              <option value="Block 8">Block 8</option>
+              <option value="Block 9">Block 9</option>
+              <option value="Block 10">Block 10</option>
+              <option value="Block 11">Block 11</option>
+              <option value="Block 12">Block 12</option>
+              <option value="Block 13">Block 13</option>
+              <option value="Block 14">Block 14</option>
+              <option value="Block 15">Block 15</option>
+              <option value="Block 16">Block 16</option>
+              <option value="Block 17">Block 17</option>
+              <option value="Block 18">Block 18</option>
+              <option value="Block 19">Block 19</option>
+              <option value="Block 20">Block 20</option>
+              <option value="Block 21">Block 21</option>
+              <option value="Block 22">Block 22</option>
+              <option value="Block 23">Block 23</option>
+              <option value="Block 24">Block 24</option>
+              <option value="Block 25">Block 25</option>
+              <option value="Block 26">Block 26</option>
+              <option value="Block 27">Block 27</option>
+              <option value="Block 28">Block 28</option>
+              <option value="Block 29">Block 29</option>
+              <option value="Block 30">Block 30</option>
+              <option value="Block 31">Block 31</option>
+              <option value="Block 32">Block 32</option>
+              <option value="Block 34">Block 34</option>
+              <option value="Uni Mall">Uni Mall</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="lpu_building">Building / Venue</label>
+            <select id="lpu_building">
+              <option value="">-- Select Block first --</option>
+            </select>
+          </div>
+        </div>
       </div>
 
       <!-- Menu -->
@@ -614,11 +664,20 @@
     const sid  = document.getElementById('student_id').value.trim();
     const phone = document.getElementById('phone').value.trim();
     const pickup = document.getElementById('pickup_time').value;
+    const block    = document.getElementById('lpu_block').value;
+    const building = document.getElementById('lpu_building').value;
 
     if (!name || !sid || !phone || !pickup) {
       showToast('Please fill in all your details and pick a time.', 'error');
       return;
     }
+
+    if (!block || !building) {
+      showToast('Please select your LPU Block and Building.', 'error');
+      return;
+    }
+
+    const location = `${block}, ${building}`;
 
     const keys = Object.keys(cart).filter(id => cart[id] > 0);
     if (keys.length === 0) {
@@ -636,14 +695,14 @@
       const res = await fetch('/order', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ student_name: name, student_id: sid, phone, pickup_time: pickup, items })
+        body: JSON.stringify({ student_name: name, student_id: sid, phone, pickup_time: pickup, location, items })
       });
       const data = await res.json();
 
       if (data.success) {
         document.getElementById('modalOrderId').textContent = `Order #${data.orderId}`;
         document.getElementById('modalDetails').textContent =
-          `Pickup at ${pickup} · Total: ₹${data.totalAmount}`;
+          `Pickup at ${pickup} · ${location} · Total: ₹${data.totalAmount}`;
         document.getElementById('successModal').classList.add('open');
         cart = {};
         renderMenu();
@@ -665,6 +724,58 @@
     document.getElementById('student_id').value = '';
     document.getElementById('phone').value = '';
     document.getElementById('pickup_time').value = '';
+    document.getElementById('lpu_block').value = '';
+    document.getElementById('lpu_building').innerHTML = '<option value="">-- Select Block first --</option>';
+  }
+
+  // ---- LPU Block → Building mapping ----
+  const LPU_BUILDINGS = {
+    'Block 1':  ['Ground Floor', 'First Floor', 'Second Floor', 'Third Floor'],
+    'Block 2':  ['Ground Floor', 'First Floor', 'Second Floor', 'Third Floor'],
+    'Block 3':  ['Ground Floor', 'First Floor', 'Second Floor', 'Third Floor'],
+    'Block 4':  ['Ground Floor', 'First Floor', 'Second Floor'],
+    'Block 5':  ['Ground Floor', 'First Floor', 'Second Floor'],
+    'Block 6':  ['Lecture Hall 1', 'Lecture Hall 2', 'Lecture Hall 3', 'Seminar Hall'],
+    'Block 7':  ['Ground Floor', 'First Floor', 'Second Floor', 'Third Floor'],
+    'Block 8':  ['Ground Floor', 'First Floor', 'Second Floor'],
+    'Block 9':  ['Ground Floor', 'First Floor', 'Second Floor', 'Third Floor'],
+    'Block 10': ['Ground Floor', 'First Floor', 'Second Floor'],
+    'Block 11': ['Auditorium', 'Ground Floor', 'First Floor'],
+    'Block 12': ['Ground Floor', 'First Floor', 'Second Floor', 'Third Floor'],
+    'Block 13': ['Ground Floor', 'First Floor', 'Second Floor'],
+    'Block 14': ['Ground Floor', 'First Floor', 'Second Floor'],
+    'Block 15': ['Ground Floor', 'First Floor', 'Second Floor', 'Third Floor'],
+    'Block 16': ['Ground Floor', 'First Floor', 'Second Floor'],
+    'Block 17': ['Ground Floor', 'First Floor', 'Second Floor'],
+    'Block 18': ['Ground Floor', 'First Floor', 'Second Floor', 'Third Floor'],
+    'Block 19': ['Ground Floor', 'First Floor', 'Second Floor'],
+    'Block 20': ['Ground Floor', 'First Floor', 'Second Floor'],
+    'Block 21': ['Ground Floor', 'First Floor', 'Second Floor', 'Third Floor'],
+    'Block 22': ['Ground Floor', 'First Floor', 'Second Floor'],
+    'Block 23': ['Ground Floor', 'First Floor', 'Second Floor'],
+    'Block 24': ['Ground Floor', 'First Floor', 'Second Floor', 'Third Floor'],
+    'Block 25': ['Ground Floor', 'First Floor', 'Second Floor'],
+    'Block 26': ['Ground Floor', 'First Floor', 'Second Floor'],
+    'Block 27': ['Ground Floor', 'First Floor', 'Second Floor', 'Third Floor'],
+    'Block 28': ['Ground Floor', 'First Floor', 'Second Floor'],
+    'Block 29': ['Ground Floor', 'First Floor', 'Second Floor'],
+    'Block 30': ['Ground Floor', 'First Floor', 'Second Floor', 'Third Floor'],
+    'Block 31': ['Ground Floor', 'First Floor', 'Second Floor'],
+    'Block 32': ['Ground Floor', 'First Floor', 'Second Floor'],
+    'Block 34': ['Ground Floor', 'First Floor', 'Second Floor'],
+    'Uni Mall': ['Food Court', 'Ground Floor (Shops)', 'First Floor', 'Second Floor', 'Multiplex Area'],
+  };
+
+  function updateBuildings() {
+    const block = document.getElementById('lpu_block').value;
+    const buildingSel = document.getElementById('lpu_building');
+    if (!block) {
+      buildingSel.innerHTML = '<option value="">-- Select Block first --</option>';
+      return;
+    }
+    const buildings = LPU_BUILDINGS[block] || ['Ground Floor', 'First Floor', 'Second Floor'];
+    buildingSel.innerHTML = '<option value="">-- Select Building --</option>' +
+      buildings.map(b => `<option value="${b}">${b}</option>`).join('');
   }
 
   function showToast(msg, type = 'success') {
