@@ -621,7 +621,8 @@
       </div>
     </div>
     <nav class="header-nav">
-      <a href="/admin">Admin Panel</a>
+      <a href="/my-orders">My Orders</a>
+      <a href="/student/logout">Logout</a>
     </nav>
   </div>
 </header>
@@ -640,42 +641,24 @@
       <div class="form-grid">
         <div class="form-group">
           <label for="student_name">Full Name</label>
-          <input type="text" id="student_name" placeholder="e.g. Ravi Kumar" autocomplete="name">
+          <input type="text" id="student_name" value="{{ student_name }}" readonly autocomplete="name">
         </div>
         <div class="form-group">
           <label for="student_id">Student ID</label>
-          <input type="text" id="student_id" placeholder="e.g. CS2021001" autocomplete="off">
+          <input type="text" id="student_id" value="{{ student_id }}" readonly autocomplete="off">
         </div>
         <div class="form-group">
           <label for="phone">Phone Number</label>
-          <input type="tel" id="phone" placeholder="e.g. 9876543210" autocomplete="tel">
+          <input type="tel" id="phone" value="{{ phone }}" readonly autocomplete="tel">
         </div>
         <div class="form-group">
           <label for="pickup_time">Pickup Time</label>
           <select id="pickup_time">
             <option value="">-- Select Pickup Time --</option>
-            <optgroup label="Morning">
-              <option value="8:00 AM">8:00 AM</option>
-              <option value="8:30 AM">8:30 AM</option>
-              <option value="9:00 AM">9:00 AM</option>
-              <option value="9:30 AM">9:30 AM</option>
-              <option value="10:00 AM">10:00 AM</option>
-              <option value="10:30 AM">10:30 AM</option>
-            </optgroup>
-            <optgroup label="Afternoon">
-              <option value="12:00 PM">12:00 PM</option>
-              <option value="12:30 PM">12:30 PM</option>
-              <option value="1:00 PM">1:00 PM</option>
-              <option value="1:30 PM">1:30 PM</option>
-              <option value="2:00 PM">2:00 PM</option>
-            </optgroup>
-            <optgroup label="Evening">
-              <option value="4:00 PM">4:00 PM</option>
-              <option value="4:30 PM">4:30 PM</option>
-              <option value="5:00 PM">5:00 PM</option>
-            </optgroup>
+            {% for slot in pickup_slots %}<option value="{{ slot.time }}" {% if slot.full %}disabled{% endif %}>{% if slot.full %}{{ slot.time }} — Full{% else %}{{ slot.time }} ({{ slot.remaining }} left){% endif %}</option>{% endfor %}
           </select>
         </div>
+        {% if no_pickup_slots %}<p role="status">All pickup times have passed for today. Please come back tomorrow.</p>{% endif %}
 
         <!-- Location -->
         <div class="form-row">
@@ -736,6 +719,7 @@
         <span class="item-count" id="itemCountLabel">Loading...</span>
       </div>
       <div class="category-filter" id="categoryFilter"></div>
+      <input type="search" id="menuSearch" placeholder="Search menu" aria-label="Search menu" style="margin-bottom:16px">
       <div class="menu-grid" id="menuGrid">
         <p style="color:var(--muted);grid-column:1/-1;padding:20px 0;">Loading menu…</p>
       </div>
@@ -758,7 +742,7 @@
         <span>Total</span>
         <span id="cartTotal">₹0</span>
       </div>
-      <button class="order-btn" id="placeOrderBtn" onclick="placeOrder()" disabled>
+  <button class="order-btn" id="placeOrderBtn" onclick="placeOrder()" disabled {% if no_pickup_slots %}title="No pickup times remain today"{% endif %}>
         Place Pre-Order
       </button>
     </div>
@@ -803,6 +787,10 @@
 <div class="toast" id="toast"></div>
 
 <script>
+  const CSRF_TOKEN = {{ csrf_token()|tojson }};
+  function escapeHTML(value) {
+    return String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  }
   let menu = [];
   let cart = {};
   let activeCategory = 'All';
@@ -823,7 +811,7 @@
   function renderCategories() {
     const categories = ['All', ...new Set(menu.map(i => i.category))];
     document.getElementById('categoryFilter').innerHTML = categories.map(c =>
-      `<button class="filter-btn ${c === activeCategory ? 'active' : ''}" onclick="filterCategory('${c}')">${c}</button>`
+      `<button class="filter-btn ${c === activeCategory ? 'active' : ''}" data-category="${escapeHTML(c)}">${escapeHTML(c)}</button>`
     ).join('');
   }
 
@@ -834,17 +822,19 @@
   }
 
   function renderMenu() {
-    const filtered = activeCategory === 'All' ? menu : menu.filter(i => i.category === activeCategory);
+    const q = document.getElementById('menuSearch').value.trim().toLowerCase();
+    const filtered = menu.filter(i => (activeCategory === 'All' || i.category === activeCategory) && i.name.toLowerCase().includes(q));
     document.getElementById('itemCountLabel').textContent = `${filtered.length} items`;
     document.getElementById('menuGrid').innerHTML = filtered.length === 0
       ? '<p style="color:var(--muted);grid-column:1/-1;padding:20px 0;">No items in this category.</p>'
       : filtered.map(item => `
           <div class="menu-card ${cart[item.id] ? 'in-cart' : ''}" id="card-${item.id}">
-            <span class="cat-tag">${item.category}</span>
-            <h3>${item.name}</h3>
-            <p class="desc">${item.description}</p>
+            <span class="cat-tag">${escapeHTML(item.category)}</span>
+            <img src="${escapeHTML(safeImageUrl(item.image_url))}" alt="${escapeHTML(item.name)}" loading="lazy" onerror="this.onerror=null;this.src='/static/images/food-placeholder.svg'" style="width:100%;height:120px;object-fit:cover;border-radius:8px;margin-bottom:8px">
+            <h3>${escapeHTML(item.name)}</h3>
+            <p class="desc">${escapeHTML(item.description)}</p>
             <div class="price-row">
-              <span class="price">&#8377;${item.price}</span>
+              <span class="price">&#8377;${escapeHTML(item.price)}</span>
             </div>
             <div class="qty-wrap">
               <button class="qty-btn" onclick="changeQty(${item.id}, -1)">&#8722;</button>
@@ -853,6 +843,12 @@
             </div>
           </div>
         `).join('');
+  }
+
+  function safeImageUrl(url) {
+    const value = String(url || '');
+    return value.startsWith('/static/') || /^https:\/\//i.test(value)
+      ? value : '/static/images/food-placeholder.svg';
   }
 
   /* ── Cart logic ── */
@@ -880,7 +876,7 @@
       : keys.map(id => {
           const item = menu.find(m => m.id == id);
           return `<div class="cart-row">
-            <span class="cart-name">${item.name}</span>
+            <span class="cart-name">${escapeHTML(item.name)}</span>
             <span class="cart-qty">\u00D7${cart[id]}</span>
             <span class="cart-sub">\u20B9${item.price * cart[id]}</span>
           </div>`;
@@ -900,7 +896,7 @@
       : keys.map(id => {
           const item = menu.find(m => m.id == id);
           return `<div class="drawer-cart-row">
-            <span style="font-weight:600">${item.name}</span>
+            <span style="font-weight:600">${escapeHTML(item.name)}</span>
             <span style="color:var(--muted)">\u00D7${cart[id]}</span>
             <span style="font-weight:700">\u20B9${item.price * cart[id]}</span>
           </div>`;
@@ -922,14 +918,11 @@
 
   /* ── Place order ── */
   async function placeOrder(fromDrawer = false) {
-    const name   = document.getElementById('student_name').value.trim();
-    const sid    = document.getElementById('student_id').value.trim();
-    const phone  = document.getElementById('phone').value.trim();
     const pickup = document.getElementById('pickup_time').value;
     const block    = document.getElementById('lpu_block').value;
     const building = document.getElementById('lpu_building').value;
 
-    if (!name || !sid || !phone || !pickup) {
+    if (!pickup) {
       if (fromDrawer) closeDrawer();
       showToast('Fill in all your details and choose a pickup time.', 'error');
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -954,8 +947,8 @@
     try {
       const res = await fetch('/order', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ student_name: name, student_id: sid, phone, pickup_time: pickup, location, items })
+        headers: { 'Content-Type': 'application/json', 'X-CSRFToken': CSRF_TOKEN },
+        body: JSON.stringify({ pickup_time: pickup, location, items })
       });
       const data = await res.json();
 
@@ -963,7 +956,7 @@
         if (fromDrawer) closeDrawer();
         document.getElementById('modalOrderId').textContent = `Order #${data.orderId}`;
         document.getElementById('modalDetails').textContent =
-          `Pickup at ${pickup} · ${location} · Total: ₹${data.totalAmount}`;
+          `Pickup today at ${pickup} · ${location} · Total: ₹${data.totalAmount}`;
         document.getElementById('successModal').classList.add('open');
         cart = {};
         renderMenu();
@@ -981,12 +974,16 @@
 
   function closeModal() {
     document.getElementById('successModal').classList.remove('open');
-    ['student_name','student_id','phone','pickup_time'].forEach(id => {
-      document.getElementById(id).value = '';
-    });
+    document.getElementById('pickup_time').value = '';
     document.getElementById('lpu_block').value = '';
     document.getElementById('lpu_building').innerHTML = '<option value="">-- Select Block first --</option>';
   }
+
+  document.getElementById('categoryFilter').addEventListener('click', event => {
+    const button = event.target.closest('[data-category]');
+    if (button) filterCategory(button.dataset.category);
+  });
+  document.getElementById('menuSearch').addEventListener('input', renderMenu);
 
   // ---- LPU Block → Building mapping ----
   const LPU_BUILDINGS = {
@@ -1045,7 +1042,19 @@
     setTimeout(() => t.className = 'toast', 3500);
   }
 
-  loadMenu();
+  async function loadReorder() {
+    const orderId = new URLSearchParams(window.location.search).get('reorder');
+    if (!orderId || !/^\d+$/.test(orderId)) return;
+    const res = await fetch(`/my-orders/${orderId}/reorder`);
+    if (!res.ok) return showToast('That order could not be loaded.', 'error');
+    const data = await res.json();
+    cart = Object.fromEntries(data.items.map(item => [item.id, item.quantity]));
+    renderMenu(); updateCart();
+    showToast(data.skipped.length ? `Reorder ready. Unavailable items skipped: ${data.skipped.join(', ')}` : 'Reorder ready. Review your cart and confirm.', 'success');
+    history.replaceState({}, '', '/');
+  }
+
+  loadMenu().then(loadReorder);
 </script>
 </body>
 </html>

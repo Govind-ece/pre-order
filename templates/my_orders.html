@@ -361,6 +361,7 @@
   <div class="live-bar">
     <div class="pulse"></div>
     Live updates — refreshes every 10 seconds
+    <button type="button" onclick="requestNotifications()">Enable ready notifications</button>
     <span id="lastUpdated">Fetching…</span>
   </div>
 
@@ -379,6 +380,10 @@
 <div class="toast" id="toast"></div>
 
 <script>
+  const CSRF_TOKEN = {{ csrf_token()|tojson }};
+  function escapeHTML(value) {
+    return String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  }
   // Status ordering for the progress bar
   const STATUS_ORDER = ['pending', 'preparing', 'ready', 'picked_up'];
 
@@ -391,6 +396,12 @@
 
   let previousStatuses = {};   // orderId → status, to detect changes
   let firstLoad = true;
+
+  async function requestNotifications() {
+    if (!('Notification' in window)) return showToast('Browser notifications are not available.', 'update');
+    const permission = await Notification.requestPermission();
+    showToast(permission === 'granted' ? 'Ready notifications enabled while this page is open.' : 'Notifications were not enabled.', 'update');
+  }
 
   async function fetchOrders() {
     try {
@@ -428,11 +439,14 @@
           ? `Order #${order.id} is READY for pickup! 🎉`
           : `Order #${order.id} is now ${order.status.replace('_', ' ')}`;
         showToast(verb, order.status === 'ready' ? 'ready' : 'update');
+        if (order.status === 'ready' && 'Notification' in window && Notification.permission === 'granted') {
+          new Notification('Campus Eats', { body: `Order #${order.id} is ready for pickup.` });
+        }
       }
 
       previousStatuses[order.id] = order.status;
 
-      const stepIndex = STATUS_ORDER.indexOf(order.status);
+      const stepIndex = Math.max(0, STATUS_ORDER.indexOf(order.status));
       const fillPct   = stepIndex === 0 ? 0
                       : stepIndex === STATUS_ORDER.length - 1 ? 100
                       : (stepIndex / (STATUS_ORDER.length - 1)) * 100;
@@ -455,8 +469,8 @@
               <div class="order-id">Order #${order.id}</div>
               <div class="order-meta">Placed ${formatTime(order.created_at)}</div>
             </div>
-            <span class="status-badge status-${order.status}">
-              ${order.status.replace('_', ' ')}
+            <span class="status-badge status-${escapeHTML(order.status)}">
+              ${escapeHTML(order.status.replace('_', ' '))}
             </span>
           </div>
 
@@ -470,15 +484,19 @@
           <div class="order-body">
             <div>
               <div class="items-label">Items</div>
-              <div class="items-list">${order.items || '—'}</div>
-              <div class="pickup-info">🕐 Pickup: ${order.pickup_time}${order.location ? ' &nbsp;·&nbsp; 📍 ' + order.location : ''}</div>
+              <div class="items-list">${escapeHTML(order.items || '—')}</div>
+              <div class="pickup-info">🕐 Pickup: ${escapeHTML(order.pickup_date || '')} ${escapeHTML(order.pickup_time)}${order.location ? ' &nbsp;·&nbsp; 📍 ' + escapeHTML(order.location) : ''}</div>
             </div>
             <div class="total-box">
               <div class="total-label">Total</div>
-              <div class="total-amount">₹${order.total_amount}</div>
+              <div class="total-amount">₹${escapeHTML(Number(order.total_amount).toFixed(2))}</div>
             </div>
           </div>
-
+          <div style="padding:0 24px 18px;display:flex;gap:8px;flex-wrap:wrap">
+            <button type="button" onclick="reorderOrder(${Number(order.id)})">Reorder</button>
+            ${order.status === 'pending' ? `<button type="button" onclick="cancelOrder(${Number(order.id)})">Cancel order</button>` : ''}
+          </div>
+          ${order.status === 'picked_up' ? `<div class="feedback" id="feedback-${Number(order.id)}" style="padding:0 24px 18px"></div>` : ''}
         </div>`;
 
       // Update in-place if card already exists, else insert
@@ -495,12 +513,14 @@
       }
     });
 
+    orders.filter(order => order.status === 'picked_up').forEach(order => loadFeedback(order.id));
+
     // On first load clear skeletons and do a full render instead
     if (firstLoad) {
       container.innerHTML = '';
       orders.forEach(order => {
         previousStatuses[order.id] = order.status;
-        const stepIndex = STATUS_ORDER.indexOf(order.status);
+        const stepIndex = Math.max(0, STATUS_ORDER.indexOf(order.status));
         const fillPct   = stepIndex === 0 ? 0
                         : stepIndex === STATUS_ORDER.length - 1 ? 100
                         : (stepIndex / (STATUS_ORDER.length - 1)) * 100;
@@ -519,8 +539,8 @@
                 <div class="order-id">Order #${order.id}</div>
                 <div class="order-meta">Placed ${formatTime(order.created_at)}</div>
               </div>
-              <span class="status-badge status-${order.status}">
-                ${order.status.replace('_', ' ')}
+              <span class="status-badge status-${escapeHTML(order.status)}">
+                ${escapeHTML(order.status.replace('_', ' '))}
               </span>
             </div>
             <div class="progress-track">
@@ -532,24 +552,60 @@
             <div class="order-body">
               <div>
                 <div class="items-label">Items</div>
-                <div class="items-list">${order.items || '—'}</div>
-                <div class="pickup-info">🕐 Pickup: ${order.pickup_time}${order.location ? ' &nbsp;·&nbsp; 📍 ' + order.location : ''}</div>
+                <div class="items-list">${escapeHTML(order.items || '—')}</div>
+                <div class="pickup-info">🕐 Pickup: ${escapeHTML(order.pickup_date || '')} ${escapeHTML(order.pickup_time)}${order.location ? ' &nbsp;·&nbsp; 📍 ' + escapeHTML(order.location) : ''}</div>
               </div>
               <div class="total-box">
                 <div class="total-label">Total</div>
-                <div class="total-amount">₹${order.total_amount}</div>
+                <div class="total-amount">₹${escapeHTML(Number(order.total_amount).toFixed(2))}</div>
               </div>
             </div>
+            <div style="padding:0 24px 18px;display:flex;gap:8px;flex-wrap:wrap">
+              <button type="button" onclick="reorderOrder(${Number(order.id)})">Reorder</button>
+              ${order.status === 'pending' ? `<button type="button" onclick="cancelOrder(${Number(order.id)})">Cancel order</button>` : ''}
+            </div>
+            ${order.status === 'picked_up' ? `<div class="feedback" id="feedback-${Number(order.id)}" style="padding:0 24px 18px"></div>` : ''}
           </div>`;
       });
+      orders.filter(order => order.status === 'picked_up').forEach(order => loadFeedback(order.id));
       firstLoad = false;
     }
+  }
+
+  async function cancelOrder(id) {
+    const res = await fetch(`/my-orders/${id}/cancel`, {method:'POST',headers:{'X-CSRFToken':CSRF_TOKEN}});
+    const data = await res.json();
+    showToast(res.ok ? 'Order cancelled.' : (data.error || 'Could not cancel this order.'), res.ok ? 'update' : 'update');
+    if (res.ok) fetchOrders();
+  }
+  function reorderOrder(id) { window.location.href = `/?reorder=${id}`; }
+  async function loadFeedback(orderId) {
+    const box = document.getElementById(`feedback-${orderId}`);
+    if (!box || box.dataset.loaded === '1') return;
+    box.dataset.loaded = '1';
+    const res = await fetch(`/my-orders/${orderId}/ratings`);
+    if (!res.ok) return;
+    const data = await res.json();
+    box.innerHTML = '<strong>Rate your order</strong>' + data.items.map(item => item.rating
+      ? `<p>${escapeHTML(item.name)}: ${item.rating}/5</p>`
+      : `<div style="margin-top:8px"><label>${escapeHTML(item.name)}</label>
+        <select id="rating-${orderId}-${item.id}"><option value="">Rating</option><option value="5">5</option><option value="4">4</option><option value="3">3</option><option value="2">2</option><option value="1">1</option></select>
+        <input id="comment-${orderId}-${item.id}" maxlength="500" placeholder="Optional comment">
+        <button onclick="submitRating(${orderId},${item.id})">Send rating</button></div>`).join('');
+  }
+  async function submitRating(orderId, itemId) {
+    const rating = Number(document.getElementById(`rating-${orderId}-${itemId}`).value);
+    const comment = document.getElementById(`comment-${orderId}-${itemId}`).value;
+    const res = await fetch(`/my-orders/${orderId}/ratings`, {method:'POST',headers:{'Content-Type':'application/json','X-CSRFToken':CSRF_TOKEN},body:JSON.stringify({menu_item_id:itemId,rating,comment})});
+    const data = await res.json();
+    showToast(res.ok ? 'Thanks for your feedback.' : (data.error || 'Could not save your rating.'), 'update');
+    if (res.ok) { const box = document.getElementById(`feedback-${orderId}`); if (box) box.dataset.loaded = ''; loadFeedback(orderId); }
   }
 
   function formatTime(ts) {
     if (!ts) return '—';
     const d = new Date(ts);
-    return isNaN(d) ? ts : d.toLocaleString('en-IN', {
+    return isNaN(d) ? ts : d.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata',
       day: 'numeric', month: 'short',
       hour: '2-digit', minute: '2-digit'
     });
