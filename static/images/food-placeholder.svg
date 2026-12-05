@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="400" viewBox="0 0 640 400" role="img" aria-label="Food image unavailable">
+  <rect width="640" height="400" rx="24" fill="#f1f5f9"/>
+  <circle cx="320" cy="190" r="92" fill="#e2e8f0"/>
+  <path d="M250 195h140a70 70 0 0 1-140 0Zm15-15a55 55 0 0 1 110 0" fill="none" stroke="#94a3b8" stroke-width="12" stroke-linecap="round"/>
+  <text x="320" y="330" text-anchor="middle" fill="#64748b" font-family="system-ui,sans-serif" font-size="24">Campus Eats</text>
+</svg>
