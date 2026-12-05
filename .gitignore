@@ -1,6 +1,10 @@
 node_modules/
 *.db
+*.db.backup*
 *.log
+__pycache__/
+*.py[cod]
+.pytest_cache/
 .env
 .DS_Store
 Thumbs.db

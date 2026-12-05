@@ -1,141 +1,41 @@
-# Campus Eats - College Food Pre-Order System
+# Campus Eats
 
-A simple and efficient food pre-ordering system designed for college students to book their meals in advance and skip the queues during busy work hours.
+Campus Eats lets students pre-order canteen food for a future pickup slot today. Students can track, cancel pending orders, reorder past orders, and rate picked-up items. Admins manage orders and menu availability, set slot capacity, and review sales and ratings.
+
+## Run locally
+
+1. Install Python 3.10 or newer.
+2. Create a virtual environment and install dependencies:
+
+   ```powershell
+   py -m venv .venv
+   .venv\Scripts\Activate.ps1
+   pip install -r requirements.txt
+   ```
+
+3. Copy `.env.example` to `.env` and set a private `SECRET_KEY`, `ADMIN_USERNAME`, and `ADMIN_PASSWORD`. Keep `.env` out of Git.
+4. Run `python app.py`. The app reads `.env` for local development.
+5. Open `http://localhost:5000/student/login`; register a student account to begin. Admins use `/admin/login` with the configured credentials.
+
+The app initializes and safely migrates the existing `food_orders.db` when imported by Flask or a WSGI server. Back up the database before deploying updates. Do not delete or recreate it to resolve migration issues.
 
 ## Features
 
-### For Students:
-- **Browse Menu**: View all available food items with prices and descriptions
-- **Filter by Category**: Quick filters for Breakfast, Main Course, Snacks, and Beverages
-- **Build Your Order**: Add multiple items with custom quantities
-- **Choose Pickup Time**: Select convenient pickup slots throughout the day
-- **Real-time Cart**: See your order summary and total cost instantly
-- **Order Confirmation**: Get an order ID to pick up your food
-
-### For Admins:
-- **Dashboard**: View all orders with real-time statistics
-- **Order Management**: Update order status (Pending → Preparing → Ready → Picked Up)
-- **Search & Filter**: Find orders by student name, ID, or status
-- **Revenue Tracking**: Monitor today's revenue
-- **Auto-refresh**: Dashboard updates automatically every 30 seconds
-
-## Technology Stack
-
-- **Backend**: Python 3 with Flask
-- **Database**: SQLite (file-based, no setup required)
-- **Frontend**: HTML, CSS, Vanilla JavaScript
-- **Template Engine**: Jinja2 (Flask default)
-
-## Installation
-
-1. Install Flask (if not already installed):
-```bash
-pip install flask
-```
-
-2. Start the server:
-```bash
-python app.py
-```
-
-3. Open in browser:
-   - Student view: http://localhost:5000
-   - Admin panel: http://localhost:5000/admin
-
-## Project Structure
-
-```
-college-food-preorder/
-│
-├── app.py                 # Flask server and API routes
-├── food_orders.db         # SQLite database (auto-created)
-│
-├── templates/
-│   ├── index.html        # Student ordering interface
-│   └── admin.html        # Admin dashboard
-│
-└── static/
-    └── images/           # Food item images (optional)
-```
-
-## Usage
-
-### Students:
-1. Enter your name, student ID, phone number
-2. Select desired pickup time
-3. Browse the menu and add items to cart
-4. Click "Place Pre-Order"
-5. Note your order ID for pickup
-
-### Staff/Admin:
-1. Navigate to /admin
-2. View all incoming orders
-3. Update order status as you prepare food
-4. Mark orders as "Ready" when done
-5. Mark as "Picked Up" after handover
+- Student registration and login with hashed passwords and one-time migration of legacy plaintext passwords.
+- Session-based student identity, protected ordering and order history.
+- Searchable menu, category filters, image fallback, cart, and server-calculated totals.
+- Same-day future pickup slots with a configurable per-slot capacity and transaction-safe order creation.
+- Student order tracking, pending-order cancellation, reorder at current prices, ready notifications while the page is open, and one rating per item on picked-up orders.
+- Admin order status management, menu editing and sold-out/restore controls, 7/30-day sales charts, best sellers, busiest slots, and item rating averages.
+- CSRF protection on all form and API writes; user-provided text is escaped before it is placed into HTML.
+- UTC timestamps displayed in Asia/Kolkata time.
 
 ## Configuration
 
-### Adding Menu Items
-Edit the `sample_items` list in `app.py` (around line 60):
+See `.env.example` for required variables. `FLASK_DEBUG` defaults to off. Set `DATABASE_PATH` to choose a database location, and set `FLASK_HTTPS=1` when serving through HTTPS so session cookies are marked secure. Set `PORT` to change the local server port.
 
-```python
-sample_items = [
-    ('Item Name', 'Description', price, 'Category', '/static/images/item.jpg'),
-    # Add more items...
-]
-```
+## Tests
 
-Categories: `Breakfast`, `Main Course`, `Snacks`, `Beverages`
+Install the development dependencies in `requirements.txt`, then run `pytest`. Tests use a temporary database and do not modify the shipped database.
 
-### Customizing Pickup Times
-Edit the `<select id="pickup_time">` options in `templates/index.html`
-
-### Port Configuration
-Change `port` parameter in `app.run()` at the bottom of `app.py` (default: 5000)
-
-## Database Schema
-
-### tables:
-- **menu**: Food items (id, name, description, price, category, available, image_url)
-- **orders**: Student orders (id, student details, times, amount, status)
-- **order_items**: Items in each order (order_id, menu_item_id, quantity, price)
-
-## API Endpoints
-
-- `GET /` - Student ordering page
-- `GET /menu` - Fetch all available menu items
-- `POST /order` - Place a new order
-- `GET /admin` - Admin dashboard
-- `GET /admin/orders` - Fetch all orders with details
-- `PUT /admin/orders/:id/status` - Update order status
-
-## Benefits
-
-✅ **Saves Time**: No waiting in long queues during peak hours  
-✅ **Better Planning**: Students can order between classes  
-✅ **Kitchen Efficiency**: Staff can prepare orders in advance  
-✅ **Reduced Crowding**: Smooth pickup process  
-✅ **Order Tracking**: Clear status updates for transparency
-
-## Future Enhancements
-
-- Payment integration
-- SMS/Email notifications
-- Student authentication
-- Order history
-- Menu item availability by time slot
-- Analytics and reports
-- Mobile app version
-
-## License
-
-MIT License - Free to use and modify
-
-## Support
-
-For issues or questions, contact your college IT department.
-
----
-
-Built to solve the problem of busy schedules during work hours in college 🎓
+For production deployment, use a WSGI server such as Gunicorn and set the required environment variables in the hosting platform. See [DEPLOYMENT.md](DEPLOYMENT.md).
