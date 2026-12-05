@@ -372,6 +372,7 @@
   <div class="header-actions">
     <span class="live-dot">Live</span>
     <a href="/">Student View</a>
+    <a href="/admin/logout">Logout</a>
   </div>
 </header>
 
@@ -410,6 +411,7 @@
         <option value="preparing">Preparing</option>
         <option value="ready">Ready</option>
         <option value="picked_up">Picked Up</option>
+        <option value="cancelled">Cancelled</option>
       </select>
       <input type="text" id="searchInput" placeholder="Search name or ID" oninput="applyFilters()">
       <button class="btn-refresh" onclick="loadOrders()">&#8635; Refresh</button>
@@ -445,9 +447,44 @@
   </div>
 </div>
 
+<section class="orders-panel" style="padding-top:0">
+  <div class="panel-top"><h2 class="panel-title">Menu Management</h2>
+    <button class="btn-refresh" onclick="openMenuForm()">Add menu item</button>
+  </div>
+  <form id="menuForm" style="display:none;background:white;padding:18px;border-radius:12px;margin-bottom:16px" onsubmit="saveMenuItem(event)">
+    <input type="hidden" id="menuItemId">
+    <input id="menuName" placeholder="Item name" maxlength="100" required>
+    <input id="menuDescription" placeholder="Description" maxlength="500">
+    <input id="menuPrice" type="number" min="0.01" step="0.01" placeholder="Price" required>
+    <select id="menuCategory" required><option value="">Category</option><option>Breakfast</option><option>Main Course</option><option>Snacks</option><option>Beverages</option></select>
+    <input id="menuImage" placeholder="Image URL (optional)">
+    <button class="btn-refresh" type="submit">Save item</button>
+    <button type="button" onclick="closeMenuForm()">Cancel</button>
+  </form>
+  <div id="menuItems"></div>
+</section>
+
+<section class="orders-panel" style="padding-top:0">
+  <div class="panel-top"><h2 class="panel-title">Sales Analytics</h2>
+    <div class="controls"><select id="analyticsDays" onchange="loadAnalytics()"><option value="7">7 days</option><option value="30">30 days</option></select>
+      <label>Orders per pickup slot <input id="slotLimit" type="number" min="1" max="500" value="{{ slot_limit }}" style="width:100px"></label>
+      <button class="btn-refresh" onclick="saveSlotLimit()">Save limit</button></div>
+  </div>
+  <div id="analyticsDashboard" style="background:white;border-radius:12px;padding:18px"></div>
+</section>
+
 <div class="toast" id="toast"></div>
 
 <script>
+  const CSRF_TOKEN = {{ csrf_token()|tojson }};
+  function escapeHTML(value) {
+    return String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  }
+  function safeImageUrl(value) {
+    const url = String(value || '');
+    return escapeHTML(url.startsWith('/static/') || /^https:\/\//i.test(url)
+      ? url : '/static/images/food-placeholder.svg');
+  }
   let allOrders = [];
 
   async function loadOrders() {
@@ -462,13 +499,13 @@
   }
 
   function updateStats() {
-    const today = new Date().toISOString().slice(0, 10);
+    const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year:'numeric',month:'2-digit',day:'2-digit' }).format(new Date());
     document.getElementById('statTotal').textContent     = allOrders.length;
     document.getElementById('statPending').textContent   = allOrders.filter(o => o.status === 'pending').length;
     document.getElementById('statPreparing').textContent = allOrders.filter(o => o.status === 'preparing').length;
     document.getElementById('statReady').textContent     = allOrders.filter(o => o.status === 'ready').length;
     const rev = allOrders
-      .filter(o => o.created_at && o.created_at.slice(0,10) === today)
+      .filter(o => o.status === 'picked_up' && o.order_time && new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year:'numeric',month:'2-digit',day:'2-digit' }).format(new Date(o.order_time)) === today)
       .reduce((s, o) => s + o.total_amount, 0);
     document.getElementById('statRevenue').textContent = `Rs.${rev.toFixed(0)}`;
   }
@@ -487,14 +524,74 @@
   }
 
   function statusBadge(status) {
-    return `<span class="badge badge-${status}">${status.replace('_', ' ')}</span>`;
+    return `<span class="badge badge-${escapeHTML(status)}">${escapeHTML(status.replace('_', ' '))}</span>`;
   }
 
   function statusSelect(orderId, current) {
+    if (current === 'cancelled') return '<span class="badge badge-cancelled">Cancelled</span>';
     const opts = ['pending','preparing','ready','picked_up']
       .map(s => `<option value="${s}" ${current===s?'selected':''}>${s.replace('_',' ')}</option>`)
       .join('');
     return `<select class="status-select" onchange="updateStatus(${orderId}, this.value)">${opts}</select>`;
+  }
+
+  function openMenuForm(item) {
+    document.getElementById('menuForm').style.display = 'grid';
+    document.getElementById('menuItemId').value = item ? item.id : '';
+    document.getElementById('menuName').value = item?.name || '';
+    document.getElementById('menuDescription').value = item?.description || '';
+    document.getElementById('menuPrice').value = item?.price || '';
+    document.getElementById('menuCategory').value = item?.category || '';
+    document.getElementById('menuImage').value = item?.image_url || '';
+  }
+  function closeMenuForm() { document.getElementById('menuForm').style.display = 'none'; }
+  async function editMenuItem(id) {
+    const items = await (await fetch('/admin/menu')).json();
+    const item = items.find(value => value.id === id);
+    if (item) openMenuForm(item);
+  }
+  async function saveMenuItem(event) {
+    event.preventDefault();
+    const id = document.getElementById('menuItemId').value;
+    const payload = {name:document.getElementById('menuName').value,description:document.getElementById('menuDescription').value,
+      price:Number(document.getElementById('menuPrice').value),category:document.getElementById('menuCategory').value,image_url:document.getElementById('menuImage').value};
+    const res = await fetch(id ? `/admin/menu/${id}` : '/admin/menu', {method:id?'PUT':'POST',headers:{'Content-Type':'application/json','X-CSRFToken':CSRF_TOKEN},body:JSON.stringify(payload)});
+    const data = await res.json();
+    if (!res.ok) return showToast(data.error || 'Could not save menu item');
+    closeMenuForm(); loadMenuItems(); showToast('Menu item saved');
+  }
+  async function retireMenuItem(id) {
+    const item = allMenuItems.find(value => value.id === id);
+    const res = await fetch(item?.available ? `/admin/menu/${id}` : `/admin/menu/${id}/restore`,
+      {method:item?.available ? 'DELETE' : 'POST',headers:{'X-CSRFToken':CSRF_TOKEN}});
+    if (res.ok) { await loadMenuItems(); showToast(item?.available ? 'Item marked sold out' : 'Item restored'); }
+  }
+  let allMenuItems = [];
+  async function loadMenuItems() {
+    const res = await fetch('/admin/menu');
+    allMenuItems = await res.json();
+    document.getElementById('menuItems').innerHTML = allMenuItems.map(item => `
+      <div style="display:flex;align-items:center;gap:12px;background:white;border-bottom:1px solid var(--border);padding:10px">
+        <img src="${safeImageUrl(item.image_url)}" onerror="this.onerror=null;this.src='/static/images/food-placeholder.svg'" alt="" width="56" height="56" style="object-fit:cover;border-radius:8px">
+        <span style="flex:1"><strong>${escapeHTML(item.name)}</strong> · ${escapeHTML(item.category)} · ₹${Number(item.price).toFixed(2)} ${item.available ? '' : '(Sold out)'}</span>
+        <button onclick="editMenuItem(${item.id})">Edit</button>
+        <button onclick="retireMenuItem(${item.id})">${item.available ? 'Mark sold out' : 'Restore'}</button>
+      </div>`).join('') || '<p>No menu items yet.</p>';
+  }
+  async function loadAnalytics() {
+    const days = document.getElementById('analyticsDays').value;
+    const data = await (await fetch(`/admin/analytics?days=${days}`)).json();
+    const max = Math.max(1, ...data.daily.map(row => row.revenue || 0));
+    const daily = data.daily.map(row => `<div style="display:flex;gap:8px;align-items:center;margin:5px 0"><span style="width:95px">${escapeHTML(row.day)}</span><div style="background:#667eea;height:16px;width:${Math.max(2,100*(row.revenue||0)/max)}%"></div><span>₹${Number(row.revenue||0).toFixed(2)}</span></div>`).join('') || '<p>No sales in this period.</p>';
+    const best = data.best_sellers.map(row => `<li>${escapeHTML(row.name)} — ${row.quantity}</li>`).join('') || '<li>No sales yet</li>';
+    const slots = data.busiest_slots.map(row => `<li>${escapeHTML(row.pickup_time)} — ${row.count}</li>`).join('') || '<li>No pickups yet</li>';
+    const ratings = data.ratings.map(row => `<li>${escapeHTML(row.name)} — ${row.average} / 5 (${row.count})</li>`).join('') || '<li>No ratings yet</li>';
+    document.getElementById('analyticsDashboard').innerHTML = `<h3>Daily revenue (picked up)</h3>${daily}<h3>Best sellers</h3><ol>${best}</ol><h3>Busiest pickup slots</h3><ol>${slots}</ol><h3>Item ratings</h3><ul>${ratings}</ul>`;
+  }
+  async function saveSlotLimit() {
+    const limit = Number(document.getElementById('slotLimit').value);
+    const res = await fetch('/admin/slot-limit',{method:'PUT',headers:{'Content-Type':'application/json','X-CSRFToken':CSRF_TOKEN},body:JSON.stringify({limit})});
+    const data = await res.json(); showToast(res.ok ? 'Pickup slot limit saved' : data.error);
   }
 
   function renderTable(orders) {
@@ -506,13 +603,13 @@
     tbody.innerHTML = orders.map(o => `
       <tr>
         <td class="order-id">#${o.id}</td>
-        <td class="student-name">${o.student_name}</td>
-        <td>${o.student_id}</td>
-        <td>${o.phone}</td>
-        <td>${o.location || '—'}</td>
-        <td class="items-cell" title="${o.items || ''}">${o.items || '—'}</td>
-        <td>${o.pickup_time}</td>
-        <td><strong>Rs.${o.total_amount}</strong></td>
+        <td class="student-name">${escapeHTML(o.student_name)}</td>
+        <td>${escapeHTML(o.student_id)}</td>
+        <td>${escapeHTML(o.phone)}</td>
+        <td>${escapeHTML(o.location || '—')}</td>
+        <td class="items-cell" title="${escapeHTML(o.items || '')}">${escapeHTML(o.items || '—')}</td>
+        <td>${escapeHTML(o.pickup_time)}</td>
+        <td><strong>Rs.${escapeHTML(Number(o.total_amount).toFixed(2))}</strong></td>
         <td>${statusBadge(o.status)}</td>
         <td>${statusSelect(o.id, o.status)}</td>
       </tr>
@@ -532,14 +629,14 @@
           ${statusBadge(o.status)}
         </div>
         <div class="oc-body">
-          <div class="oc-field"><span>Student</span>${o.student_name}</div>
-          <div class="oc-field"><span>ID</span>${o.student_id}</div>
-          <div class="oc-field"><span>Phone</span>${o.phone}</div>
-          <div class="oc-field"><span>Pickup</span>${o.pickup_time}</div>
+          <div class="oc-field"><span>Student</span>${escapeHTML(o.student_name)}</div>
+          <div class="oc-field"><span>ID</span>${escapeHTML(o.student_id)}</div>
+          <div class="oc-field"><span>Phone</span>${escapeHTML(o.phone)}</div>
+          <div class="oc-field"><span>Pickup</span>${escapeHTML(o.pickup_time)}</div>
         </div>
-        <div class="oc-items">${o.items || '—'}</div>
+        <div class="oc-items">${escapeHTML(o.items || '—')}</div>
         <div class="oc-footer">
-          <span class="oc-total">Rs.${o.total_amount}</span>
+          <span class="oc-total">Rs.${escapeHTML(Number(o.total_amount).toFixed(2))}</span>
           ${statusSelect(o.id, o.status)}
         </div>
       </div>
@@ -550,7 +647,7 @@
     try {
       const res = await fetch(`/admin/orders/${orderId}/status`, {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'X-CSRFToken': CSRF_TOKEN },
         body: JSON.stringify({ status })
       });
       const data = await res.json();
@@ -574,6 +671,8 @@
   }
 
   loadOrders();
+  loadMenuItems();
+  loadAnalytics();
   setInterval(loadOrders, 30000);
 </script>
 </body>

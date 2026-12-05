@@ -147,6 +147,7 @@
   {% endif %}
 
   <form method="POST" action="/student/login">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <div class="form-group">
       <label for="student_id">Student ID</label>
       <input type="text" id="student_id" name="student_id" placeholder="e.g. CS2021001" required autofocus>
