@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- Background gradient circle -->
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" style="stop-color:#667eea"/>
+      <stop offset="100%" style="stop-color:#764ba2"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="100" fill="url(#bg)"/>
+  <!-- Bowl -->
+  <ellipse cx="256" cy="300" rx="140" ry="30" fill="rgba(255,255,255,0.15)"/>
+  <path d="M116 270 Q116 390 256 390 Q396 390 396 270 Z" fill="white" opacity="0.95"/>
+  <!-- Steam lines -->
+  <path d="M200 230 Q195 210 200 190 Q205 170 200 150" stroke="white" stroke-width="8" fill="none" stroke-linecap="round" opacity="0.8"/>
+  <path d="M256 220 Q251 200 256 180 Q261 160 256 140" stroke="white" stroke-width="8" fill="none" stroke-linecap="round" opacity="0.8"/>
+  <path d="M312 230 Q307 210 312 190 Q317 170 312 150" stroke="white" stroke-width="8" fill="none" stroke-linecap="round" opacity="0.8"/>
+  <!-- Chopsticks -->
+  <line x1="300" y1="250" x2="380" y2="160" stroke="white" stroke-width="10" stroke-linecap="round" opacity="0.9"/>
+  <line x1="320" y1="250" x2="400" y2="150" stroke="white" stroke-width="10" stroke-linecap="round" opacity="0.9"/>
+</svg>
