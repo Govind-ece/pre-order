@@ -75,6 +75,22 @@
 
     .header-nav a:hover { background: rgba(255,255,255,0.3); }
 
+    .header-nav form { margin: 0; }
+    .header-nav button {
+      color: white;
+      text-decoration: none;
+      font-weight: 600;
+      font-size: 0.85em;
+      padding: 7px 14px;
+      border: 0;
+      border-radius: 8px;
+      background: rgba(255,255,255,0.18);
+      white-space: nowrap;
+      cursor: pointer;
+      transition: background 0.2s;
+    }
+    .header-nav button:hover { background: rgba(255,255,255,0.3); }
+
     /* cart FAB for mobile */
     .cart-fab {
       display: none;
@@ -622,7 +638,10 @@
     </div>
     <nav class="header-nav">
       <a href="/my-orders">My Orders</a>
-      <a href="/student/logout">Logout</a>
+      <form method="post" action="{{ url_for('student_logout') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button type="submit">Logout</button>
+      </form>
     </nav>
   </div>
 </header>
@@ -664,7 +683,7 @@
         <div class="form-row">
           <div class="form-group">
             <label for="lpu_block">LPU Block</label>
-            <select id="lpu_block" onchange="updateBuildings()">
+            <select id="lpu_block" data-action="update-buildings">
               <option value="">-- Select Block --</option>
               <option value="Block 1">Block 1</option>
               <option value="Block 2">Block 2</option>
@@ -742,7 +761,7 @@
         <span>Total</span>
         <span id="cartTotal">₹0</span>
       </div>
-  <button class="order-btn" id="placeOrderBtn" onclick="placeOrder()" disabled {% if no_pickup_slots %}title="No pickup times remain today"{% endif %}>
+  <button class="order-btn" id="placeOrderBtn" data-action="place-order" disabled {% if no_pickup_slots %}title="No pickup times remain today"{% endif %}>
         Place Pre-Order
       </button>
     </div>
@@ -751,13 +770,13 @@
 </div>
 
 <!-- MOBILE CART FAB -->
-<button class="cart-fab" id="cartFab" onclick="openDrawer()">
+<button class="cart-fab" id="cartFab" data-action="open-drawer">
   <span>View Order</span>
   <span class="badge" id="fabBadge">0</span>
 </button>
 
 <!-- MOBILE CART DRAWER -->
-<div class="cart-drawer-overlay" id="drawerOverlay" onclick="closeDrawer()"></div>
+<div class="cart-drawer-overlay" id="drawerOverlay" data-action="close-drawer"></div>
 <div class="cart-drawer" id="cartDrawer">
   <div class="drawer-handle"></div>
   <div class="drawer-title">Your Order</div>
@@ -767,7 +786,7 @@
   <div class="drawer-total" id="drawerTotal">
     <span>Total</span><span>₹0</span>
   </div>
-  <button class="drawer-order-btn" id="drawerOrderBtn" onclick="placeOrder(true)" disabled>
+  <button class="drawer-order-btn" id="drawerOrderBtn" data-action="place-order" data-drawer="true" disabled>
     Place Pre-Order
   </button>
 </div>
@@ -780,13 +799,13 @@
     <p>Your food will be ready by your chosen pickup time. Show this order ID at the counter.</p>
     <div class="modal-order-id" id="modalOrderId">#0000</div>
     <p id="modalDetails"></p>
-    <button class="modal-btn" onclick="closeModal()">Done</button>
+    <button class="modal-btn" data-action="close-modal">Done</button>
   </div>
 </div>
 
 <div class="toast" id="toast"></div>
 
-<script>
+<script nonce="{{ csp_nonce }}">
   const CSRF_TOKEN = {{ csrf_token()|tojson }};
   function escapeHTML(value) {
     return String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -830,16 +849,16 @@
       : filtered.map(item => `
           <div class="menu-card ${cart[item.id] ? 'in-cart' : ''}" id="card-${item.id}">
             <span class="cat-tag">${escapeHTML(item.category)}</span>
-            <img src="${escapeHTML(safeImageUrl(item.image_url))}" alt="${escapeHTML(item.name)}" loading="lazy" onerror="this.onerror=null;this.src='/static/images/food-placeholder.svg'" style="width:100%;height:120px;object-fit:cover;border-radius:8px;margin-bottom:8px">
+            <img src="${escapeHTML(safeImageUrl(item.image_url))}" alt="${escapeHTML(item.name)}" loading="lazy" data-fallback-image style="width:100%;height:120px;object-fit:cover;border-radius:8px;margin-bottom:8px">
             <h3>${escapeHTML(item.name)}</h3>
             <p class="desc">${escapeHTML(item.description)}</p>
             <div class="price-row">
               <span class="price">&#8377;${escapeHTML(item.price)}</span>
             </div>
             <div class="qty-wrap">
-              <button class="qty-btn" onclick="changeQty(${item.id}, -1)">&#8722;</button>
+              <button class="qty-btn" data-action="change-qty" data-item-id="${item.id}" data-delta="-1">&#8722;</button>
               <span class="qty-num" id="qty-${item.id}">${cart[item.id] || 0}</span>
-              <button class="qty-btn" onclick="changeQty(${item.id}, 1)">&#43;</button>
+              <button class="qty-btn" data-action="change-qty" data-item-id="${item.id}" data-delta="1">&#43;</button>
             </div>
           </div>
         `).join('');
@@ -984,6 +1003,27 @@
     if (button) filterCategory(button.dataset.category);
   });
   document.getElementById('menuSearch').addEventListener('input', renderMenu);
+  document.getElementById('lpu_block').addEventListener('change', updateBuildings);
+  document.addEventListener('click', event => {
+    const control = event.target.closest('[data-action]');
+    if (!control) return;
+    switch (control.dataset.action) {
+      case 'place-order': placeOrder(control.dataset.drawer === 'true'); break;
+      case 'open-drawer': openDrawer(); break;
+      case 'close-drawer': closeDrawer(); break;
+      case 'close-modal': closeModal(); break;
+      case 'change-qty':
+        changeQty(Number(control.dataset.itemId), Number(control.dataset.delta));
+        break;
+    }
+  });
+  document.addEventListener('error', event => {
+    const image = event.target;
+    if (image instanceof HTMLImageElement && image.matches('[data-fallback-image]')) {
+      image.removeAttribute('data-fallback-image');
+      image.src = '/static/images/food-placeholder.svg';
+    }
+  }, true);
 
   // ---- LPU Block → Building mapping ----
   const LPU_BUILDINGS = {
