@@ -500,6 +500,14 @@
   <div id="analyticsDashboard" style="background:white;border-radius:12px;padding:18px"></div>
 </section>
 
+<section class="orders-panel" style="padding-top:0">
+  <div class="panel-top">
+    <h2 class="panel-title">Recent Admin Audit History</h2>
+    <button class="btn-refresh" data-action="load-audit">Refresh</button>
+  </div>
+  <div id="auditHistory" aria-live="polite"></div>
+</section>
+
 <div class="toast" id="toast"></div>
 
 <script nonce="{{ csp_nonce }}">
@@ -622,6 +630,41 @@
     const ratings = data.ratings.map(row => `<li>${escapeHTML(row.name)} — ${row.average} / 5 (${row.count})</li>`).join('') || '<li>No ratings yet</li>';
     document.getElementById('analyticsDashboard').innerHTML = `<h3>Daily revenue (collected)</h3>${daily}<h3>Best sellers</h3><ol>${best}</ol><h3>Busiest pickup slots</h3><ol>${slots}</ol><h3>Item ratings</h3><ul>${ratings}</ul>`;
   }
+  async function loadAuditHistory() {
+    const container = document.getElementById('auditHistory');
+    try {
+      const response = await fetch('/admin/audit');
+      if (!response.ok) {
+        showToast('Could not load audit history.');
+        return;
+      }
+      const entries = await response.json();
+      container.replaceChildren();
+      if (!entries.length) {
+        const empty = document.createElement('p');
+        empty.textContent = 'No audit events recorded.';
+        container.append(empty);
+        return;
+      }
+      for (const entry of entries) {
+        const details = document.createElement('details');
+        const summary = document.createElement('summary');
+        const target = entry.target_id == null ? '' : ` #${entry.target_id}`;
+        summary.textContent = `#${entry.id} ${entry.created_at} · ${entry.action} · ${entry.target_type}${target}`;
+        const actor = document.createElement('p');
+        actor.textContent = `Admin: ${entry.admin_identity}`;
+        const changes = document.createElement('pre');
+        changes.textContent = [
+          entry.before_json && `Before: ${entry.before_json}`,
+          entry.after_json && `After: ${entry.after_json}`
+        ].filter(Boolean).join('\n') || 'No details recorded.';
+        details.append(summary, actor, changes);
+        container.append(details);
+      }
+    } catch (error) {
+      showToast('Could not load audit history.');
+    }
+  }
   async function saveSlotLimit() {
     const limit = Number(document.getElementById('slotLimit').value);
     const res = await fetch('/admin/slot-limit',{method:'PUT',headers:{'Content-Type':'application/json','X-CSRFToken':CSRF_TOKEN},body:JSON.stringify({limit})});
@@ -716,6 +759,7 @@
     if (!control) return;
     switch (control.dataset.action) {
       case 'load-orders': loadOrders(); break;
+      case 'load-audit': loadAuditHistory(); break;
       case 'open-menu-form': openMenuForm(); break;
       case 'close-menu-form': closeMenuForm(); break;
       case 'save-slot-limit': saveSlotLimit(); break;
@@ -738,6 +782,7 @@
   loadOrders();
   loadMenuItems();
   loadAnalytics();
+  loadAuditHistory();
   setInterval(loadOrders, 30000);
 </script>
 </body>

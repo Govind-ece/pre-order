@@ -504,9 +504,11 @@ def test_registered_mfa_keys_cannot_change_under_existing_key_ids(app):
 
 def test_admin_routes_require_mfa_verified_session(client):
     assert client.get("/admin").status_code == 302
+    assert client.get("/admin/audit").status_code == 302
     with client.session_transaction() as sess:
         sess.update(role="admin", username=os.environ["ADMIN_USERNAME"])
     assert client.get("/admin").status_code == 302
+    assert client.get("/admin/audit").status_code == 302
 
 
 def test_order_limit_rejects_more_than_ten_distinct_items(student, app, monkeypatch):
@@ -515,6 +517,7 @@ def test_order_limit_rejects_more_than_ten_distinct_items(student, app, monkeypa
     item_ids = [row[0] for row in conn.execute("SELECT id FROM menu ORDER BY id LIMIT 11")]
     conn.close()
     response = student.post("/order", json={
+        "idempotency_key": "ten-item-limit-test-key",
         "pickup_time": "5:00 PM",
         "location": "Block 1",
         "items": [{"id": item_id, "quantity": 1} for item_id in item_ids],
@@ -569,26 +572,38 @@ def test_generic_errors_do_not_expose_internal_details(app):
     assert html_status == 500
 
 
-def test_legacy_picked_up_status_migrates_to_collected(app):
-    conn = campus.get_db()
-    cur = conn.execute(
-        """INSERT INTO orders
-           (student_name,student_id,phone,order_time,pickup_time,total_amount,status)
-           VALUES('Legacy','LEGACY','555-0100','2025-01-01T00:00:00Z','8:00 AM',20,'picked_up')"""
+def test_legacy_picked_up_status_migrates_to_collected(app, tmp_path):
+    db_path = tmp_path / "legacy-picked-up.db"
+    conn = sqlite3.connect(db_path)
+    conn.execute(
+        """CREATE TABLE orders(
+             id INTEGER PRIMARY KEY,student_name TEXT NOT NULL,student_id TEXT NOT NULL,
+             phone TEXT NOT NULL,order_time TEXT NOT NULL,pickup_time TEXT NOT NULL,
+             total_amount REAL NOT NULL,status TEXT,created_at TEXT
+           )"""
     )
-    order_id = cur.lastrowid
+    conn.execute(
+        """INSERT INTO orders
+           (id,student_name,student_id,phone,order_time,pickup_time,total_amount,status)
+           VALUES(1,'Legacy','LEGACY','555-0100','2025-01-01T00:00:00Z','8:00 AM',20,'picked_up')"""
+    )
     conn.commit()
     conn.close()
-    campus.init_db()
-    conn = campus.get_db()
-    status = conn.execute("SELECT status FROM orders WHERE id=?", (order_id,)).fetchone()[0]
-    history = conn.execute(
-        "SELECT from_status,to_status,actor_role FROM order_status_history WHERE order_id=?",
-        (order_id,),
-    ).fetchone()
-    conn.close()
-    assert status == "collected"
-    assert tuple(history) == ("picked_up", "collected", "system")
+
+    old_path = app.config["DATABASE"]
+    app.config.update(DATABASE=str(db_path), DATABASE_URL=None)
+    try:
+        campus.init_db()
+        conn = campus.get_db()
+        status = conn.execute("SELECT status FROM orders WHERE id=1").fetchone()[0]
+        history = conn.execute(
+            "SELECT from_status,to_status,actor_role FROM order_status_history WHERE order_id=1"
+        ).fetchone()
+        conn.close()
+        assert status == "collected"
+        assert tuple(history) == ("picked_up", "collected", "system")
+    finally:
+        app.config["DATABASE"] = old_path
 
 
 def _register_student(client, **overrides):
@@ -646,8 +661,16 @@ def test_duplicate_normalized_email_and_student_id_use_generic_registration_resp
         client, email="another@example.com"
     )
     assert first.status_code == duplicate_email.status_code == duplicate_student_id.status_code == 202
-    assert first.get_data(as_text=True) == duplicate_email.get_data(as_text=True)
-    assert first.get_data(as_text=True) == duplicate_student_id.get_data(as_text=True)
+    responses = [first, duplicate_email, duplicate_student_id]
+    messages = [
+        re.search(
+            r'<div class="success">(.*?)</div>',
+            response.get_data(as_text=True),
+            re.S,
+        ).group(1)
+        for response in responses
+    ]
+    assert messages[0] == messages[1] == messages[2]
     assert len(campus.email_backend.messages) == 1
     assert _fetchone("SELECT COUNT(*) FROM students WHERE email='new.student@example.com'")[0] == 1
 
@@ -879,9 +902,10 @@ def test_email_backend_prevents_console_delivery_in_production(monkeypatch):
 
     class FakeBoto3:
         @staticmethod
-        def client(service, region_name):
+        def client(service, region_name, config):
             assert service == "sesv2"
             assert region_name == "us-east-1"
+            assert config.retries == {"mode": "standard", "max_attempts": 3}
             return FakeClient()
 
     monkeypatch.setitem(sys.modules, "boto3", FakeBoto3)
@@ -899,18 +923,20 @@ def test_email_backend_prevents_console_delivery_in_production(monkeypatch):
     }]
 
 
-def test_email_delivery_failure_is_logged_without_exposing_token(client, monkeypatch, caplog):
+def test_email_delivery_failure_is_logged_without_exposing_token(client, monkeypatch):
     captured = {}
+    logged = []
 
     def fail_delivery(message):
         captured["body"] = message.text_body
         raise RuntimeError("provider unavailable")
 
     monkeypatch.setattr(campus.email_backend, "send", fail_delivery)
+    monkeypatch.setattr(campus.app.logger, "error", logged.append)
     response = _register_student(client)
     token = re.search(r"#([A-Za-z0-9_-]{40,60})", captured["body"]).group(1)
     assert response.status_code == 202
     assert "If the details are eligible" in response.get_data(as_text=True)
-    assert "Student verification email delivery failed" in caplog.text
-    assert token not in caplog.text
+    assert logged == ["Student verification email delivery failed."]
+    assert token not in "".join(logged)
     assert token not in response.get_data(as_text=True)

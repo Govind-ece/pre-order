@@ -7,11 +7,11 @@ import click
 import hashlib
 import hmac
 import json
+import logging
 from pathlib import Path
 import os
 import re
 import secrets
-import sqlite3
 import threading
 import time
 
@@ -20,10 +20,18 @@ from cryptography.fernet import Fernet, InvalidToken
 from flask import Flask, g, jsonify, redirect, render_template, request, session, url_for
 from flask_wtf.csrf import CSRFProtect
 from email_validator import EmailNotValidError, validate_email
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from werkzeug.exceptions import HTTPException
+from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.security import check_password_hash, generate_password_hash
 
+from aws_secrets import load_runtime_secrets
+from database import connect as sqlalchemy_connect, upgrade_schema
 from email_delivery import EmailMessage, email_backend_from_environment
+from rate_limiting import (
+    DatabaseRateLimiter,
+    RateLimitBackendUnavailable,
+)
 
 BASE_DIR = Path(__file__).resolve().parent
 
@@ -61,6 +69,8 @@ if env_file.exists():
             key, value = line.split("=", 1)
             os.environ.setdefault(key.strip(), value.strip().strip("\"'"))
 
+load_runtime_secrets()
+
 secret = os.environ.get("SECRET_KEY")
 if not secret or secret.startswith("replace-"):
     raise RuntimeError("SECRET_KEY is required. Set it in the environment; see .env.example.")
@@ -73,6 +83,9 @@ if not totp_encryption_key or totp_encryption_key.startswith("replace-"):
 recovery_hmac_key = os.environ.get("RECOVERY_CODE_HMAC_KEY")
 if not recovery_hmac_key or recovery_hmac_key.startswith("replace-"):
     raise RuntimeError("RECOVERY_CODE_HMAC_KEY is required. Set it outside source control.")
+rate_limit_hmac_key = os.environ.get("RATE_LIMIT_HMAC_KEY")
+if not rate_limit_hmac_key or rate_limit_hmac_key.startswith("replace-"):
+    raise RuntimeError("RATE_LIMIT_HMAC_KEY is required. Set it outside source control.")
 
 
 def decode_32_byte_key(value, name):
@@ -87,8 +100,18 @@ def decode_32_byte_key(value, name):
 
 totp_key_material = decode_32_byte_key(totp_encryption_key, "TOTP_ENCRYPTION_KEY")
 recovery_key_material = decode_32_byte_key(recovery_hmac_key, "RECOVERY_CODE_HMAC_KEY")
-if totp_key_material == recovery_key_material:
-    raise RuntimeError("TOTP_ENCRYPTION_KEY and RECOVERY_CODE_HMAC_KEY must be different keys.")
+rate_limit_key_material = decode_32_byte_key(
+    rate_limit_hmac_key, "RATE_LIMIT_HMAC_KEY"
+)
+if len({
+    secret,
+    totp_encryption_key,
+    recovery_hmac_key,
+    rate_limit_hmac_key,
+}) != 4:
+    raise RuntimeError(
+        "Flask, TOTP, recovery-code, and rate-limit keys must be different keys."
+    )
 legacy_recovery_hmac_key = os.environ.get("LEGACY_RECOVERY_CODE_HMAC_KEY")
 legacy_recovery_hmac_key_id = os.environ.get("LEGACY_RECOVERY_CODE_HMAC_KEY_ID", "legacy-v1")
 recovery_hmac_key_id = os.environ.get("RECOVERY_CODE_HMAC_KEY_ID", "v2")
@@ -109,11 +132,34 @@ app_environment, email_backend_name, email_backend = email_backend_from_environm
 public_base_url = os.environ.get("PUBLIC_BASE_URL", "").strip().rstrip("/")
 if app_environment == "production" and not public_base_url.startswith("https://"):
     raise RuntimeError("Production requires an HTTPS PUBLIC_BASE_URL.")
+database_url_value = os.environ.get("DATABASE_URL", "").strip()
+if app_environment == "production" and not database_url_value.startswith(
+    ("postgres://", "postgresql://", "postgresql+psycopg://")
+):
+    raise RuntimeError("Production requires a PostgreSQL DATABASE_URL.")
+database_path_value = os.environ.get("DATABASE_PATH")
+if app_environment == "production" and database_path_value:
+    raise RuntimeError("Production does not accept DATABASE_PATH; use PostgreSQL.")
+if app_environment != "production" and not database_path_value:
+    database_path_value = str(BASE_DIR / "food_orders.db")
+rate_limit_backend = os.environ.get("RATE_LIMIT_BACKEND", "memory").strip().lower()
+if rate_limit_backend not in {"memory", "database"}:
+    raise RuntimeError("RATE_LIMIT_BACKEND must be memory or database.")
+if app_environment == "production" and rate_limit_backend != "database":
+    raise RuntimeError("Production requires the shared database rate limiter.")
+trust_proxy_headers = os.environ.get("TRUST_PROXY_HEADERS", "0").strip() == "1"
+if app_environment == "production" and not trust_proxy_headers:
+    raise RuntimeError("Production requires the trusted CloudFront proxy configuration.")
 
 app = Flask(__name__)
 app.config.update(
     SECRET_KEY=secret,
-    DATABASE=os.environ.get("DATABASE_PATH", str(BASE_DIR / "food_orders.db")),
+    DATABASE=database_path_value,
+    DATABASE_URL=database_url_value or None,
+    DATABASE_SSLMODE=os.environ.get("DATABASE_SSLMODE"),
+    DATABASE_POOL_SIZE=int(os.environ.get("DATABASE_POOL_SIZE", "5")),
+    DATABASE_MAX_OVERFLOW=int(os.environ.get("DATABASE_MAX_OVERFLOW", "5")),
+    DATABASE_CONNECT_TIMEOUT=int(os.environ.get("DATABASE_CONNECT_TIMEOUT", "10")),
     SESSION_COOKIE_HTTPONLY=True,
     SESSION_COOKIE_SAMESITE="Lax",
     SESSION_COOKIE_SECURE=(os.environ.get("FLASK_HTTPS", "0") == "1" or
@@ -126,11 +172,16 @@ app.config.update(
     TOTP_ENCRYPTION_KEY=totp_encryption_key.encode("ascii"),
     RECOVERY_CODE_HMAC_KEY=recovery_key_material,
     RECOVERY_CODE_HMAC_KEY_ID=recovery_hmac_key_id,
+    RATE_LIMIT_HMAC_KEY=rate_limit_key_material,
     LEGACY_RECOVERY_CODE_HMAC_KEY=(
         legacy_recovery_hmac_key.encode("ascii") if legacy_recovery_hmac_key else None
     ),
     LEGACY_RECOVERY_CODE_HMAC_KEY_ID=legacy_recovery_hmac_key_id,
     APP_ENV=app_environment,
+    RATE_LIMIT_BACKEND=rate_limit_backend,
+    TRUST_PROXY_HEADERS=trust_proxy_headers,
+    LOG_FORMAT=os.environ.get("LOG_FORMAT", "text").strip().lower(),
+    LOG_LEVEL=os.environ.get("LOG_LEVEL", "INFO").strip().upper(),
     EMAIL_BACKEND=email_backend_name,
     EMAIL_FROM_ADDRESS=os.environ.get("EMAIL_FROM_ADDRESS", ""),
     AWS_REGION=os.environ.get("AWS_REGION") or os.environ.get("AWS_DEFAULT_REGION", ""),
@@ -139,6 +190,15 @@ app.config.update(
 )
 Fernet(app.config["TOTP_ENCRYPTION_KEY"])
 csrf = CSRFProtect(app)
+if app.config["TRUST_PROXY_HEADERS"]:
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1)
+if os.environ.get("LOG_FORMAT", "text").strip().lower() == "json":
+    handler = logging.StreamHandler()
+    handler.setFormatter(logging.Formatter("%(message)s"))
+    app.logger.handlers.clear()
+    app.logger.addHandler(handler)
+    app.logger.setLevel(app.config["LOG_LEVEL"])
+    app.logger.propagate = False
 
 
 class InMemoryRateLimiter:
@@ -171,7 +231,15 @@ class InMemoryRateLimiter:
             self._attempts.clear()
 
 
-login_rate_limiter = InMemoryRateLimiter()
+login_rate_limiter = (
+    DatabaseRateLimiter(
+        app.config,
+        app.config["RATE_LIMIT_HMAC_KEY"],
+        window_seconds=RATE_LIMIT_WINDOW_SECONDS,
+    )
+    if app.config["RATE_LIMIT_BACKEND"] == "database"
+    else InMemoryRateLimiter()
+)
 
 
 def login_required_student(view):
@@ -383,6 +451,7 @@ def consume_mfa_enrollment_secret(conn, username, supplied_secret, now):
 @click.option("--expires-minutes", type=click.IntRange(1, 1440), default=30, show_default=True)
 def create_admin_enrollment_secret_command(expires_minutes):
     try:
+        init_db()
         token = issue_mfa_enrollment_secret(expires_minutes)
     except ValueError:
         raise click.ClickException("Admin MFA is already enabled; no enrollment secret was issued.") from None
@@ -422,6 +491,28 @@ def api_request():
 @app.before_request
 def create_csp_nonce():
     g.csp_nonce = secrets.token_urlsafe(18)
+    g.request_id = secrets.token_hex(16)
+    g.request_started_at = time.monotonic()
+
+
+def log_application_event(level, event, **fields):
+    if app.config["LOG_FORMAT"] != "json":
+        return
+    payload = {
+        "event": event,
+        "request_id": getattr(g, "request_id", None),
+        **fields,
+    }
+    getattr(app.logger, level)(
+        json.dumps(payload, separators=(",", ":"), sort_keys=True)
+    )
+
+
+def log_email_delivery_failure():
+    if app.config["LOG_FORMAT"] == "json":
+        log_application_event("error", "student_verification_email_delivery_failed")
+    else:
+        app.logger.error("Student verification email delivery failed.")
 
 
 @app.after_request
@@ -443,6 +534,20 @@ def apply_security_headers(response):
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
     response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+    request_id = getattr(g, "request_id", None)
+    if request_id:
+        response.headers["X-Request-ID"] = request_id
+        if app.config["LOG_FORMAT"] == "json":
+            log_application_event(
+                "info",
+                "http_request",
+                method=request.method,
+                endpoint=request.endpoint,
+                status=response.status_code,
+                duration_ms=round(
+                    (time.monotonic() - g.request_started_at) * 1000, 2
+                ),
+            )
     if request.path.startswith("/admin/login") or request.path.startswith("/admin/mfa"):
         response.headers["Cache-Control"] = "no-store"
     return response
@@ -471,15 +576,59 @@ def handle_http_error(error):
 def handle_unexpected_error(error):
     if isinstance(error, HTTPException):
         return handle_http_error(error)
-    app.logger.exception("Unhandled application error")
+    log_application_event(
+        "error",
+        "unhandled_application_error",
+        exception_type=type(error).__name__,
+        endpoint=request.endpoint,
+    )
+    if app.config["LOG_FORMAT"] != "json":
+        app.logger.error(
+            "Unhandled application error (%s)", type(error).__name__
+        )
     return error_response("An internal error occurred. Please try again.", 500)
 
 
+@app.errorhandler(RateLimitBackendUnavailable)
+def handle_rate_limit_backend_unavailable(_error):
+    if app.config["LOG_FORMAT"] == "json":
+        log_application_event("error", "rate_limit_backend_unavailable")
+    else:
+        app.logger.error("Shared rate limiting temporarily unavailable.")
+    return error_response(
+        "Sign-in is temporarily unavailable. Please try again later.", 503
+    )
+
+
 def get_db():
-    conn = sqlite3.connect(app.config["DATABASE"], timeout=15)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA foreign_keys = ON")
-    return conn
+    return sqlalchemy_connect(app.config)
+
+
+@app.get("/healthz")
+def health_check():
+    return jsonify(status="ok")
+
+
+@app.get("/readyz")
+def readiness_check():
+    conn = None
+    try:
+        conn = get_db()
+        conn.execute("SELECT 1").fetchone()
+        if app.config["RATE_LIMIT_BACKEND"] == "database":
+            conn.execute(
+                "SELECT bucket_key FROM rate_limit_buckets LIMIT 0"
+            )
+        return jsonify(status="ready")
+    except SQLAlchemyError:
+        if app.config["LOG_FORMAT"] == "json":
+            log_application_event("error", "database_readiness_failed")
+        else:
+            app.logger.error("Database readiness check failed.")
+        return jsonify(status="unavailable"), 503
+    finally:
+        if conn is not None:
+            conn.close()
 
 
 def get_student_profile(student_id):
@@ -494,207 +643,89 @@ def get_student_profile(student_id):
         conn.close()
 
 
-def init_db():
-    conn = get_db()
-    cur = conn.cursor()
-    cur.executescript("""
-        CREATE TABLE IF NOT EXISTS menu (
-          id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL,
-          description TEXT, price REAL NOT NULL, category TEXT NOT NULL,
-          available BOOLEAN DEFAULT 1, image_url TEXT
-        );
-        CREATE TABLE IF NOT EXISTS orders (
-          id INTEGER PRIMARY KEY AUTOINCREMENT, student_name TEXT NOT NULL,
-          student_id TEXT NOT NULL, phone TEXT NOT NULL, order_time TEXT NOT NULL,
-          pickup_time TEXT NOT NULL, total_amount REAL NOT NULL,
-          status TEXT DEFAULT 'pending', created_at DATETIME DEFAULT CURRENT_TIMESTAMP
-        );
-        CREATE TABLE IF NOT EXISTS order_items (
-          id INTEGER PRIMARY KEY AUTOINCREMENT, order_id INTEGER NOT NULL,
-          menu_item_id INTEGER NOT NULL, quantity INTEGER NOT NULL, price REAL NOT NULL,
-          item_name TEXT, FOREIGN KEY(order_id) REFERENCES orders(id),
-          FOREIGN KEY(menu_item_id) REFERENCES menu(id)
-        );
-        CREATE TABLE IF NOT EXISTS students (
-          id INTEGER PRIMARY KEY AUTOINCREMENT, student_id TEXT UNIQUE NOT NULL,
-          name TEXT NOT NULL, phone TEXT NOT NULL, password TEXT NOT NULL,
-          email TEXT, email_verified INTEGER NOT NULL DEFAULT 0,
-          email_verified_at TEXT
-        );
-        CREATE TABLE IF NOT EXISTS student_email_verifications (
-          student_id TEXT PRIMARY KEY, token_hash TEXT NOT NULL UNIQUE,
-          created_at TEXT NOT NULL, expires_at TEXT NOT NULL, consumed_at TEXT,
-          FOREIGN KEY(student_id) REFERENCES students(student_id) ON DELETE CASCADE
-        );
-        CREATE TABLE IF NOT EXISTS settings (
-          key TEXT PRIMARY KEY, value TEXT NOT NULL
-        );
-        CREATE TABLE IF NOT EXISTS ratings (
-          id INTEGER PRIMARY KEY AUTOINCREMENT, order_id INTEGER NOT NULL,
-          menu_item_id INTEGER NOT NULL, student_id TEXT NOT NULL,
-          rating INTEGER NOT NULL CHECK(rating BETWEEN 1 AND 5), comment TEXT DEFAULT '',
-          created_at TEXT NOT NULL, UNIQUE(order_id, menu_item_id),
-          FOREIGN KEY(order_id) REFERENCES orders(id),
-          FOREIGN KEY(menu_item_id) REFERENCES menu(id)
-        );
-        CREATE TABLE IF NOT EXISTS order_status_history (
-          id INTEGER PRIMARY KEY AUTOINCREMENT, order_id INTEGER NOT NULL,
-          from_status TEXT, to_status TEXT NOT NULL, actor_identity TEXT NOT NULL,
-          actor_role TEXT NOT NULL, created_at TEXT NOT NULL, ip_address TEXT,
-          FOREIGN KEY(order_id) REFERENCES orders(id)
-        );
-        CREATE TABLE IF NOT EXISTS admin_mfa (
-          username TEXT PRIMARY KEY, secret_encrypted TEXT NOT NULL,
-          enabled INTEGER NOT NULL DEFAULT 0, recovery_hashes TEXT NOT NULL DEFAULT '[]',
-          recovery_hash_key_id TEXT NOT NULL DEFAULT 'legacy-v1',
-          last_totp_step INTEGER NOT NULL DEFAULT -1
-        );
-        CREATE TABLE IF NOT EXISTS admin_mfa_enrollment (
-          username TEXT PRIMARY KEY, secret_hash TEXT NOT NULL,
-          created_at TEXT NOT NULL, expires_at TEXT NOT NULL, consumed_at TEXT
-        );
-        CREATE TABLE IF NOT EXISTS mfa_key_registry (
-          purpose TEXT NOT NULL, key_id TEXT NOT NULL, key_fingerprint TEXT NOT NULL,
-          PRIMARY KEY(purpose,key_id)
-        );
-        CREATE TABLE IF NOT EXISTS admin_audit_log (
-          id INTEGER PRIMARY KEY AUTOINCREMENT, admin_identity TEXT NOT NULL,
-          action TEXT NOT NULL, target_type TEXT NOT NULL, target_id TEXT,
-          created_at TEXT NOT NULL, ip_address TEXT, before_json TEXT, after_json TEXT
-        );
-    """)
+def fetch_orders_with_items(conn, student_id=None):
+    query = """SELECT o.*,oi.item_name,oi.quantity,m.name menu_name
+               FROM orders o
+               LEFT JOIN order_items oi ON oi.order_id=o.id
+               LEFT JOIN menu m ON m.id=oi.menu_item_id"""
+    parameters = ()
+    if student_id is not None:
+        query += " WHERE o.student_id=?"
+        parameters = (student_id,)
+    query += " ORDER BY o.created_at DESC,o.id,oi.id"
+    rows = conn.execute(query, parameters).fetchall()
+    orders = []
+    current_id = None
+    for row in rows:
+        order = {key: row[key] for key in row.keys() if key not in {
+            "item_name", "quantity", "menu_name"
+        }}
+        if order["id"] != current_id:
+            order["items"] = ""
+            orders.append(order)
+            current_id = order["id"]
+        if row["quantity"] is not None:
+            item_name = row["item_name"] or row["menu_name"] or "Menu item"
+            label = f"{item_name} x{row['quantity']}"
+            orders[-1]["items"] = (
+                f"{orders[-1]['items']}, {label}" if orders[-1]["items"] else label
+            )
+    for order in orders:
+        created_at = order.get("created_at")
+        if created_at and not created_at.endswith("Z"):
+            order["created_at"] = created_at.replace(" ", "T", 1) + "Z"
+    return orders
+
+
+def begin_order_submission(conn):
     conn.execute("BEGIN IMMEDIATE")
-    # Idempotent schema migrations preserve the existing database and order history.
-    migrations = {
-        "orders": {"location": "TEXT DEFAULT ''", "pickup_date": "TEXT"},
-        "order_items": {"item_name": "TEXT"},
-        "students": {
-            "email": "TEXT",
-            "email_verified": "INTEGER NOT NULL DEFAULT 0",
-            "email_verified_at": "TEXT",
-        },
-        "admin_mfa": {
-            "recovery_hash_key_id": "TEXT NOT NULL DEFAULT 'legacy-v1'",
-            "last_totp_step": "INTEGER NOT NULL DEFAULT -1",
-        },
-    }
-    for table, cols in migrations.items():
-        existing = {row[1] for row in cur.execute(f"PRAGMA table_info({table})")}
-        for name, definition in cols.items():
-            if name not in existing:
-                cur.execute(f"ALTER TABLE {table} ADD COLUMN {name} {definition}")
-    seen_emails = set()
+    if conn.dialect_name == "postgresql":
+        guard = conn.execute(
+            "SELECT id FROM capacity_guard WHERE id=1 FOR UPDATE"
+        ).fetchone()
+        if guard is None:
+            raise RuntimeError("The order capacity guard is missing.")
+
+
+def get_admin_mfa_for_update(conn, username):
+    query = "SELECT * FROM admin_mfa WHERE username=?"
+    if conn.dialect_name == "postgresql":
+        query += " FOR UPDATE"
+    return conn.execute(query, (username,)).fetchone()
+
+
+def init_db():
+    upgrade_schema(app.config)
+    conn = get_db()
     try:
-        for row in cur.execute(
-            "SELECT id,email FROM students WHERE email IS NOT NULL AND email!=''"
-        ).fetchall():
-            normalized_email = normalize_student_email(row["email"])
-            if not normalized_email or normalized_email in seen_emails:
-                raise ValueError("Student email values are invalid or duplicated.")
-            seen_emails.add(normalized_email)
-            if normalized_email != row["email"]:
-                cur.execute(
-                    "UPDATE students SET email=? WHERE id=?",
-                    (normalized_email, row["id"]),
-                )
-    except ValueError:
-        conn.rollback()
-        conn.close()
-        raise RuntimeError(
-            "Existing student emails require manual normalization before migration."
-        ) from None
-    cur.execute(
-        """CREATE UNIQUE INDEX IF NOT EXISTS uq_students_normalized_email
-           ON students(email) WHERE email IS NOT NULL AND email!=''"""
-    )
-    # Convert legacy local-time order timestamps to explicit UTC once. The old
-    # application wrote naive local timestamps on an India-based campus.
-    cur.execute("INSERT OR IGNORE INTO settings(key,value) VALUES('timestamps_utc_migrated','0')")
-    if cur.execute("SELECT value FROM settings WHERE key='timestamps_utc_migrated'").fetchone()[0] != "1":
-        for row in cur.execute("SELECT id,order_time FROM orders").fetchall():
-            try:
-                old_time = datetime.fromisoformat(row["order_time"])
-            except (TypeError, ValueError):
-                continue
-            if old_time.tzinfo is None:
-                old_time = old_time.replace(tzinfo=INDIA)
-                cur.execute("UPDATE orders SET order_time=? WHERE id=?",
-                            (old_time.astimezone(timezone.utc).isoformat().replace("+00:00", "Z"), row["id"]))
-        cur.execute("UPDATE settings SET value='1' WHERE key='timestamps_utc_migrated'")
-    cur.execute("""UPDATE orders SET pickup_date=substr(datetime(order_time,'+5 hours','+30 minutes'),1,10)
-        WHERE pickup_date IS NULL AND order_time IS NOT NULL""")
-    # Preserve the item label when a menu item is later retired.
-    cur.execute("UPDATE order_items SET item_name=(SELECT name FROM menu WHERE menu.id=order_items.menu_item_id) WHERE item_name IS NULL")
-    # Keep legacy pickup records and migrate their current state without deleting orders.
-    legacy_pickups = cur.execute("SELECT id FROM orders WHERE status='picked_up'").fetchall()
-    for row in legacy_pickups:
-        cur.execute(
-            """INSERT INTO order_status_history
-               (order_id,from_status,to_status,actor_identity,actor_role,created_at,ip_address)
-               VALUES(?,?,'collected','system:migration','system',?,NULL)""",
-            (row["id"], "picked_up", datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")),
-        )
-    cur.execute("UPDATE orders SET status='collected' WHERE status='picked_up'")
-    # Upgrade legacy plaintext student passwords once. Werkzeug hashes are prefixed.
-    for row in cur.execute("SELECT id, password FROM students").fetchall():
-        password = row["password"] or ""
-        if not password.startswith(("scrypt:", "pbkdf2:")):
-            cur.execute("UPDATE students SET password=? WHERE id=?", (generate_password_hash(password), row["id"]))
-    if cur.execute("SELECT COUNT(*) FROM menu").fetchone()[0] == 0:
-        cur.executemany(
-            "INSERT INTO menu (name, description, price, category, image_url) VALUES (?, ?, ?, ?, ?)",
-            [
-                ("Veg Biryani", "Aromatic basmati rice with vegetables", 80, "Main Course", ""),
-                ("Chicken Biryani", "Spicy chicken biryani with raita", 120, "Main Course", ""),
-                ("Paneer Tikka", "Grilled paneer with spices", 100, "Snacks", ""),
-                ("Samosa (2 pcs)", "Crispy fried samosas with chutney", 30, "Snacks", ""),
-                ("Dosa", "South Indian crispy dosa", 60, "Breakfast", ""),
-                ("Idli (4 pcs)", "Steamed rice cakes with sambhar", 40, "Breakfast", ""),
-                ("Thali", "Complete meal with rice, roti, dal, sabzi", 90, "Main Course", ""),
-                ("Sandwich", "Grilled vegetable sandwich", 50, "Snacks", ""),
-                ("Chai", "Hot Indian tea", 15, "Beverages", ""),
-                ("Coffee", "Hot coffee", 20, "Beverages", ""),
-                ("Pasta", "Italian style pasta with vegetables", 70, "Main Course", ""),
-                ("Burger", "Veg burger with fries", 80, "Snacks", ""),
-            ],
-        )
-    try:
-        for row in cur.execute(
+        for row in conn.execute(
             "SELECT secret_encrypted FROM admin_mfa WHERE secret_encrypted IS NOT NULL"
         ).fetchall():
             decrypt_totp_secret(row["secret_encrypted"])
-    except (InvalidToken, UnicodeDecodeError, UnicodeEncodeError, ValueError, TypeError):
-        conn.rollback()
-        conn.close()
-        raise RuntimeError(
-            "TOTP_ENCRYPTION_KEY cannot decrypt an existing admin MFA secret."
-        ) from None
-    key_materials = {
-        ("totp-encryption", "v1"): app.config["TOTP_ENCRYPTION_KEY"],
-        ("recovery-hmac", app.config["RECOVERY_CODE_HMAC_KEY_ID"]): app.config["RECOVERY_CODE_HMAC_KEY"],
-    }
-    if app.config["LEGACY_RECOVERY_CODE_HMAC_KEY"] is not None:
-        key_materials[(
-            "recovery-hmac", app.config["LEGACY_RECOVERY_CODE_HMAC_KEY_ID"]
-        )] = app.config["LEGACY_RECOVERY_CODE_HMAC_KEY"]
-    required_recovery_ids = {
-        row[0] for row in cur.execute(
-            "SELECT DISTINCT recovery_hash_key_id FROM admin_mfa WHERE recovery_hashes!='[]'"
-        )
-    }
-    configured_recovery_ids = {
-        key_id for purpose, key_id in key_materials if purpose == "recovery-hmac"
-    }
-    if not required_recovery_ids.issubset(configured_recovery_ids):
-        conn.rollback()
-        conn.close()
-        raise RuntimeError(
-            "Existing recovery codes require their configured current or legacy HMAC key."
-        )
-    try:
+        key_materials = {
+            ("totp-encryption", "v1"): app.config["TOTP_ENCRYPTION_KEY"],
+            ("recovery-hmac", app.config["RECOVERY_CODE_HMAC_KEY_ID"]):
+                app.config["RECOVERY_CODE_HMAC_KEY"],
+        }
+        if app.config["LEGACY_RECOVERY_CODE_HMAC_KEY"] is not None:
+            key_materials[(
+                "recovery-hmac", app.config["LEGACY_RECOVERY_CODE_HMAC_KEY_ID"]
+            )] = app.config["LEGACY_RECOVERY_CODE_HMAC_KEY"]
+        required_recovery_ids = {
+            row[0] for row in conn.execute(
+                "SELECT DISTINCT recovery_hash_key_id FROM admin_mfa WHERE recovery_hashes!='[]'"
+            )
+        }
+        configured_recovery_ids = {
+            key_id for purpose, key_id in key_materials if purpose == "recovery-hmac"
+        }
+        if not required_recovery_ids.issubset(configured_recovery_ids):
+            raise RuntimeError(
+                "Existing recovery codes require their configured current or legacy HMAC key."
+            )
         for (purpose, key_id), material in key_materials.items():
             fingerprint = hashlib.sha256(material).hexdigest()
-            registered = cur.execute(
+            registered = conn.execute(
                 "SELECT key_fingerprint FROM mfa_key_registry WHERE purpose=? AND key_id=?",
                 (purpose, key_id),
             ).fetchone()
@@ -702,17 +733,24 @@ def init_db():
                 raise RuntimeError(
                     f"The configured {purpose} key does not match its registered key ID."
                 )
-            cur.execute(
-                """INSERT OR IGNORE INTO mfa_key_registry(purpose,key_id,key_fingerprint)
-                   VALUES(?,?,?)""",
+            conn.execute(
+                """INSERT INTO mfa_key_registry(purpose,key_id,key_fingerprint)
+                   VALUES(?,?,?) ON CONFLICT(purpose,key_id) DO NOTHING""",
                 (purpose, key_id, fingerprint),
             )
         conn.commit()
+    except (InvalidToken, UnicodeDecodeError, UnicodeEncodeError, ValueError, TypeError):
+        if conn.in_transaction:
+            conn.rollback()
+        raise RuntimeError(
+            "TOTP_ENCRYPTION_KEY cannot decrypt an existing admin MFA secret."
+        ) from None
     except Exception:
-        conn.rollback()
-        conn.close()
+        if conn.in_transaction:
+            conn.rollback()
         raise
-    conn.close()
+    finally:
+        conn.close()
 
 
 def form_error(message, status=400):
@@ -797,7 +835,7 @@ def student_register():
                 )
                 token = create_student_verification_token(conn, sid)
                 conn.commit()
-            except sqlite3.IntegrityError:
+            except IntegrityError:
                 conn.rollback()
             finally:
                 conn.close()
@@ -805,7 +843,7 @@ def student_register():
                 try:
                     deliver_student_verification_email(email, token)
                 except Exception:
-                    app.logger.exception("Student verification email delivery failed.")
+                    log_email_delivery_failure()
             success = (
                 "If the details are eligible, verification instructions will be sent "
                 "to that email address."
@@ -856,7 +894,7 @@ def claim_student_email():
                 conn.commit()
             else:
                 conn.rollback()
-        except sqlite3.IntegrityError:
+        except IntegrityError:
             conn.rollback()
         finally:
             conn.close()
@@ -864,7 +902,7 @@ def claim_student_email():
         try:
             deliver_student_verification_email(email, token)
         except Exception:
-            app.logger.exception("Student verification email delivery failed.")
+            log_email_delivery_failure()
     return render_template(
         "student_claim_email.html",
         error=None,
@@ -905,7 +943,7 @@ def resend_student_verification():
         try:
             deliver_student_verification_email(email, token)
         except Exception:
-            app.logger.exception("Student verification email delivery failed.")
+            log_email_delivery_failure()
     return render_template(
         "student_login.html",
         error=None,
@@ -999,7 +1037,9 @@ def admin_login():
             needs_mfa = False
             try:
                 conn.execute("BEGIN IMMEDIATE")
-                record = conn.execute("SELECT * FROM admin_mfa WHERE username=?", (username,)).fetchone()
+                record = conn.execute(
+                    "SELECT * FROM admin_mfa WHERE username=?", (username,)
+                ).fetchone()
                 if record and record["enabled"]:
                     conn.commit()
                     needs_mfa = True
@@ -1062,7 +1102,13 @@ def admin_mfa_verify():
     try:
         if request.method == "POST":
             conn.execute("BEGIN IMMEDIATE")
-        record = conn.execute("SELECT * FROM admin_mfa WHERE username=?", (username,)).fetchone()
+        record = (
+            get_admin_mfa_for_update(conn, username)
+            if request.method == "POST"
+            else conn.execute(
+                "SELECT * FROM admin_mfa WHERE username=?", (username,)
+            ).fetchone()
+        )
         if not record:
             session.clear()
             return redirect(url_for("admin_login"))
@@ -1247,6 +1293,11 @@ def place_order():
     items = data.get("items")
     if not isinstance(items, list) or not items:
         return form_error("Choose at least one menu item.")
+    idempotency_key = data.get("idempotency_key")
+    if not isinstance(idempotency_key, str) or not re.fullmatch(
+        r"[A-Za-z0-9_-]{16,128}", idempotency_key
+    ):
+        return form_error("A valid order idempotency key is required.")
     normalized = {}
     try:
         for item in items:
@@ -1268,15 +1319,43 @@ def place_order():
     if pickup not in PICKUP_SLOTS:
         return form_error("Choose a valid pickup time.")
     slot_day = india_today()
-    if pickup not in available_pickup_slots():
-        return form_error("That pickup time has passed. Choose a future slot today.")
     location = str(data.get("location", "")).strip()
     if not location or len(location) > 200:
         return form_error("A valid pickup location is required.")
+    request_hash = hashlib.sha256(
+        json.dumps(
+            {
+                "student_id": session["student_id"],
+                "pickup_time": pickup,
+                "location": location,
+                "items": sorted(normalized.items()),
+            },
+            separators=(",", ":"),
+            sort_keys=True,
+        ).encode("utf-8")
+    ).hexdigest()
 
     conn = get_db()
     try:
-        conn.execute("BEGIN IMMEDIATE")
+        begin_order_submission(conn)
+        existing = conn.execute(
+            """SELECT id,student_id,total_amount,request_hash
+               FROM orders WHERE idempotency_key=?""",
+            (idempotency_key,),
+        ).fetchone()
+        if existing:
+            conn.rollback()
+            if (existing["student_id"] != session["student_id"] or
+                    not hmac.compare_digest(existing["request_hash"] or "", request_hash)):
+                return form_error("This order request key was already used.", 409)
+            return jsonify(
+                success=True,
+                orderId=existing["id"],
+                totalAmount=existing["total_amount"],
+            )
+        if pickup not in available_pickup_slots():
+            conn.rollback()
+            return form_error("That pickup time has passed. Choose a future slot today.")
         student = conn.execute(
             "SELECT student_id,name,phone FROM students WHERE student_id=?",
             (session["student_id"],),
@@ -1300,10 +1379,11 @@ def place_order():
             return form_error("That pickup slot is full. Please choose another.", 409)
         total = sum(menu[i]["price"] * quantity for i, quantity in normalized.items())
         now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
-        cur = conn.execute("INSERT INTO orders (student_name,student_id,phone,order_time,pickup_time,total_amount,location,pickup_date) VALUES (?,?,?,?,?,?,?,?)",
+        cur = conn.execute("INSERT INTO orders (student_name,student_id,phone,order_time,pickup_time,total_amount,location,pickup_date,idempotency_key,request_hash) VALUES (?,?,?,?,?,?,?,?,?,?) RETURNING id",
                            (student["name"], student["student_id"], student["phone"], now,
-                            pickup, total, location, slot_day.isoformat()))
-        order_id = cur.lastrowid
+                            pickup, total, location, slot_day.isoformat(),
+                            idempotency_key, request_hash))
+        order_id = cur.fetchone()["id"]
         for item_id, quantity in normalized.items():
             conn.execute("INSERT INTO order_items (order_id,menu_item_id,quantity,price,item_name) VALUES (?,?,?,?,?)",
                          (order_id, item_id, quantity, menu[item_id]["price"], menu[item_id]["name"]))
@@ -1315,9 +1395,9 @@ def place_order():
         )
         conn.commit()
         return jsonify(success=True, orderId=order_id, totalAmount=total)
-    except sqlite3.Error:
+    except SQLAlchemyError:
         conn.rollback()
-        return form_error("The order could not be saved. Please try again.", 400)
+        raise
     finally:
         conn.close()
 
@@ -1336,16 +1416,10 @@ def my_orders():
 @login_required_student
 def my_orders_data():
     conn = get_db()
-    rows = conn.execute("""SELECT o.*, GROUP_CONCAT(COALESCE(oi.item_name,m.name) || ' x' || oi.quantity, ', ') items
-      FROM orders o LEFT JOIN order_items oi ON o.id=oi.order_id
-      LEFT JOIN menu m ON oi.menu_item_id=m.id WHERE o.student_id=?
-      GROUP BY o.id ORDER BY o.created_at DESC""", (session["student_id"],)).fetchall()
-    conn.close()
-    orders = [dict(row) for row in rows]
-    for order in orders:
-        if order.get("created_at") and not order["created_at"].endswith("Z"):
-            order["created_at"] = order["created_at"].replace(" ", "T", 1) + "Z"
-    return jsonify(orders)
+    try:
+        return jsonify(fetch_orders_with_items(conn, session["student_id"]))
+    finally:
+        conn.close()
 
 
 @app.route("/my-orders/<int:order_id>/cancel", methods=["POST"])
@@ -1370,7 +1444,7 @@ def cancel_order(order_id):
             (order_id, order["status"], session["student_id"], now, client_ip()),
         )
         conn.commit()
-    except sqlite3.Error:
+    except SQLAlchemyError:
         conn.rollback()
         raise
     finally:
@@ -1433,7 +1507,7 @@ def submit_rating(order_id):
                      (order_id, item_id, session["student_id"], rating, comment,
                       datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")))
         conn.commit()
-    except sqlite3.IntegrityError:
+    except IntegrityError:
         conn.close()
         return form_error("You already rated this item.", 409)
     conn.close()
@@ -1444,15 +1518,25 @@ def submit_rating(order_id):
 @login_required_admin
 def get_orders():
     conn = get_db()
-    rows = conn.execute("""SELECT o.*, GROUP_CONCAT(COALESCE(oi.item_name,m.name) || ' x' || oi.quantity, ', ') items
-      FROM orders o LEFT JOIN order_items oi ON o.id=oi.order_id
-      LEFT JOIN menu m ON oi.menu_item_id=m.id GROUP BY o.id ORDER BY o.created_at DESC""").fetchall()
-    conn.close()
-    orders = [dict(row) for row in rows]
-    for order in orders:
-        if order.get("created_at") and not order["created_at"].endswith("Z"):
-            order["created_at"] = order["created_at"].replace(" ", "T", 1) + "Z"
-    return jsonify(orders)
+    try:
+        return jsonify(fetch_orders_with_items(conn))
+    finally:
+        conn.close()
+
+
+@app.route("/admin/audit")
+@login_required_admin
+def get_admin_audit_history():
+    conn = get_db()
+    try:
+        rows = conn.execute(
+            """SELECT id,admin_identity,action,target_type,target_id,created_at,
+                      before_json,after_json
+               FROM admin_audit_log ORDER BY id DESC LIMIT 100"""
+        ).fetchall()
+        return jsonify([dict(row) for row in rows])
+    finally:
+        conn.close()
 
 
 @app.route("/admin/orders/<int:order_id>/status", methods=["PUT"])
@@ -1492,7 +1576,7 @@ def update_order_status(order_id):
             before={"status": before_status}, after={"status": status},
         )
         conn.commit()
-    except sqlite3.Error:
+    except SQLAlchemyError:
         conn.rollback()
         raise
     finally:
@@ -1523,9 +1607,9 @@ def admin_menu():
                             any(char in image_url for char in "\"'<> \r\n")))):
         conn.close()
         return form_error("Name, a positive price, and a valid category are required.")
-    cur = conn.execute("INSERT INTO menu (name,description,price,category,image_url) VALUES (?,?,?,?,?)",
+    cur = conn.execute("INSERT INTO menu (name,description,price,category,image_url) VALUES (?,?,?,?,?) RETURNING id",
                        (name, description[:500], price, category, image_url[:500]))
-    item_id = cur.lastrowid
+    item_id = cur.fetchone()["id"]
     write_admin_audit(
         conn, "menu.created", "menu_item", item_id, after={
             "name": name, "description": description[:500], "price": price,
@@ -1613,12 +1697,17 @@ def analytics():
         return form_error("Days must be 7 or 30.")
     conn = get_db()
     start = (india_today() - timedelta(days=int(days) - 1)).isoformat()
-    daily = conn.execute("SELECT substr(datetime(order_time,'+5 hours','+30 minutes'),1,10) day, SUM(total_amount) revenue FROM orders WHERE status='collected' AND substr(datetime(order_time,'+5 hours','+30 minutes'),1,10)>=? GROUP BY day ORDER BY day", (start,)).fetchall()
+    daily = conn.execute(
+        """SELECT pickup_date AS "day",SUM(total_amount) AS revenue
+           FROM orders WHERE status='collected' AND pickup_date>=?
+           GROUP BY pickup_date ORDER BY pickup_date""",
+        (start,),
+    ).fetchall()
     best = conn.execute("""SELECT COALESCE(oi.item_name,m.name) name,SUM(oi.quantity) quantity FROM order_items oi
       JOIN orders o ON o.id=oi.order_id LEFT JOIN menu m ON m.id=oi.menu_item_id
-      WHERE o.status='collected' AND substr(datetime(o.order_time,'+5 hours','+30 minutes'),1,10)>=? GROUP BY oi.menu_item_id, name ORDER BY quantity DESC LIMIT 10""", (start,)).fetchall()
+      WHERE o.status='collected' AND o.pickup_date>=? GROUP BY oi.menu_item_id,COALESCE(oi.item_name,m.name) ORDER BY quantity DESC LIMIT 10""", (start,)).fetchall()
     slots = conn.execute("SELECT pickup_time,COUNT(*) count FROM orders WHERE status='collected' AND pickup_date>=? GROUP BY pickup_time ORDER BY count DESC LIMIT 10", (start,)).fetchall()
-    ratings = conn.execute("SELECT m.name,ROUND(AVG(r.rating),2) average,COUNT(*) count FROM ratings r JOIN menu m ON m.id=r.menu_item_id GROUP BY r.menu_item_id ORDER BY average DESC").fetchall()
+    ratings = conn.execute("SELECT m.name,ROUND(AVG(r.rating),2) average,COUNT(*) count FROM ratings r JOIN menu m ON m.id=r.menu_item_id GROUP BY r.menu_item_id,m.name ORDER BY average DESC").fetchall()
     conn.close()
     return jsonify(days=int(days), daily=[dict(r) for r in daily], best_sellers=[dict(r) for r in best],
                    busiest_slots=[dict(r) for r in slots], ratings=[dict(r) for r in ratings])
@@ -1644,8 +1733,10 @@ def update_slot_limit():
     return jsonify(success=True, limit=value)
 
 
-# Initialize tables on import so WSGI servers and the development server share startup behavior.
-init_db()
+@app.cli.command("db-upgrade")
+def db_upgrade_command():
+    init_db()
+    click.echo("Database migrations are up to date.")
 
 if __name__ == "__main__":
     debug = os.environ.get("FLASK_DEBUG", "0").lower() in {"1", "true", "yes"}
