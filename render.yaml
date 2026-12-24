@@ -1,0 +1,21 @@
+services:
+  - type: web
+    name: campus-eats
+    runtime: python
+    buildCommand: pip install -r requirements.txt
+    startCommand: gunicorn app:app --workers 2 --bind 0.0.0.0:$PORT
+    envVars:
+      - key: SECRET_KEY
+        generateValue: true
+      - key: ADMIN_USERNAME
+        value: campus-admin
+      - key: ADMIN_PASSWORD
+        generateValue: true
+      - key: FLASK_DEBUG
+        value: "0"
+      - key: FLASK_HTTPS
+        value: "1"
+    disk:
+      name: db
+      mountPath: /data
+      sizeGB: 1
