@@ -12,6 +12,7 @@ os.environ["EMAIL_BACKEND"] = "memory"
 os.environ["PUBLIC_BASE_URL"] = "https://campus-eats.example.test"
 os.environ["TOTP_ENCRYPTION_KEY"] = base64.urlsafe_b64encode(secrets.token_bytes(32)).decode("ascii")
 os.environ["RECOVERY_CODE_HMAC_KEY"] = base64.urlsafe_b64encode(secrets.token_bytes(32)).decode("ascii")
+os.environ["RATE_LIMIT_HMAC_KEY"] = base64.urlsafe_b64encode(secrets.token_bytes(32)).decode("ascii")
 os.environ["DATABASE_PATH"] = os.path.join(_test_root, "import.db")
 
 import pytest
@@ -21,7 +22,10 @@ import app as campus
 
 @pytest.fixture
 def app(tmp_path):
-    campus.app.config.update(TESTING=True, DATABASE=str(tmp_path / "test.db"), WTF_CSRF_ENABLED=False)
+    campus.app.config.update(
+        TESTING=True, DATABASE=str(tmp_path / "test.db"), DATABASE_URL=None,
+        WTF_CSRF_ENABLED=False,
+    )
     campus.init_db()
     conn = campus.get_db()
     password_hash = campus.generate_password_hash("test-only")
@@ -78,6 +82,7 @@ def create_order(app, student, monkeypatch):
     response = student.post("/order", json={
         "student_name": "Forged Name", "student_id": "OTHER", "phone": "111",
         "pickup_time": "5:00 PM", "location": "Block 1, Ground Floor",
+        "idempotency_key": "test-create-order-fixture-key",
         "items": [{"id": item_id, "quantity": 2}],
     })
     assert response.status_code == 200

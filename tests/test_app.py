@@ -23,7 +23,11 @@ def test_order_uses_session_identity_and_server_prices(student, app, create_orde
 
 def test_invalid_order_payloads_save_nothing(student, app, monkeypatch):
     monkeypatch.setattr(campus, "available_pickup_slots", lambda: ["5:00 PM"])
-    base = {"pickup_time": "5:00 PM", "location": "Block 1", "items": [{"id": 1, "quantity": 1}]}
+    base = {
+        "pickup_time": "5:00 PM", "location": "Block 1",
+        "idempotency_key": "invalid-order-payload-key",
+        "items": [{"id": 1, "quantity": 1}],
+    }
     for quantity in (0, -1, 21, "many", 1.5):
         payload = {**base, "items": [{"id": 1, "quantity": quantity}]}
         assert student.post("/order", json=payload).status_code == 400
@@ -42,13 +46,57 @@ def test_capacity_limit_and_cancel_release_slot(student, app, monkeypatch):
     item_id = conn.execute("SELECT id FROM menu WHERE available=1 LIMIT 1").fetchone()[0]
     conn.commit()
     conn.close()
-    payload = {"pickup_time": "5:00 PM", "location": "Block 1", "items": [{"id": item_id, "quantity": 1}]}
+    payload = {
+        "pickup_time": "5:00 PM", "location": "Block 1",
+        "idempotency_key": "capacity-limit-first-order",
+        "items": [{"id": item_id, "quantity": 1}],
+    }
     first = student.post("/order", json=payload)
     assert first.status_code == 200
-    assert student.post("/order", json=payload).status_code == 409
+    replay = student.post("/order", json=payload)
+    assert replay.status_code == 200
+    assert replay.get_json()["orderId"] == first.get_json()["orderId"]
+    full_slot_request = {**payload, "idempotency_key": "capacity-limit-new-order"}
+    assert student.post("/order", json=full_slot_request).status_code == 409
     order_id = first.get_json()["orderId"]
     assert student.post(f"/my-orders/{order_id}/cancel").status_code == 200
-    assert student.post("/order", json=payload).status_code == 200
+    assert student.post("/order", json=full_slot_request).status_code == 200
+
+
+def test_order_idempotency_replays_only_the_same_request(student, app, monkeypatch):
+    monkeypatch.setattr(campus, "available_pickup_slots", lambda: ["5:00 PM"])
+    conn = campus.get_db()
+    item_id = conn.execute("SELECT id FROM menu WHERE available=1 LIMIT 1").fetchone()[0]
+    conn.close()
+    payload = {
+        "pickup_time": "5:00 PM",
+        "location": "Block 1",
+        "idempotency_key": "same-order-request-idempotency-key",
+        "items": [{"id": item_id, "quantity": 1}],
+    }
+    first = student.post("/order", json=payload)
+    replay = student.post("/order", json=payload)
+    changed = student.post(
+        "/order",
+        json={**payload, "location": "Block 2"},
+    )
+    conn = campus.get_db()
+    saved_orders = conn.execute("SELECT COUNT(*) FROM orders").fetchone()[0]
+    conn.close()
+    assert first.status_code == replay.status_code == 200
+    assert replay.get_json()["orderId"] == first.get_json()["orderId"]
+    assert changed.status_code == 409
+    assert saved_orders == 1
+
+
+def test_order_requires_idempotency_key(student):
+    response = student.post("/order", json={
+        "pickup_time": "5:00 PM",
+        "location": "Block 1",
+        "items": [{"id": 1, "quantity": 1}],
+    })
+    assert response.status_code == 400
+    assert "idempotency" in response.get_json()["error"].lower()
 
 
 def test_concurrent_orders_respect_slot_capacity(app, monkeypatch):
@@ -58,17 +106,52 @@ def test_concurrent_orders_respect_slot_capacity(app, monkeypatch):
     item_id = conn.execute("SELECT id FROM menu WHERE available=1 LIMIT 1").fetchone()[0]
     conn.commit()
     conn.close()
-    payload = {"pickup_time": "5:00 PM", "location": "Block 1", "items": [{"id": item_id, "quantity": 1}]}
+    payload = {
+        "pickup_time": "5:00 PM", "location": "Block 1",
+        "items": [{"id": item_id, "quantity": 1}],
+    }
 
     def place(student_id):
         client = campus.app.test_client()
         with client.session_transaction() as sess:
             sess.update(role="student", student_id=student_id)
-        return client.post("/order", json=payload).status_code
+        return client.post(
+            "/order",
+            json={**payload, "idempotency_key": f"concurrent-order-{student_id}"},
+        ).status_code
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         outcomes = list(pool.map(place, ("S301", "S302")))
     assert sorted(outcomes) == [200, 409]
+
+
+def test_concurrent_order_retries_with_same_idempotency_key_create_one_order(app, monkeypatch):
+    monkeypatch.setattr(campus, "available_pickup_slots", lambda: ["5:00 PM"])
+    conn = campus.get_db()
+    item_id = conn.execute("SELECT id FROM menu WHERE available=1 LIMIT 1").fetchone()[0]
+    conn.close()
+    payload = {
+        "pickup_time": "5:00 PM",
+        "location": "Block 1",
+        "idempotency_key": "concurrent-same-idempotency-key",
+        "items": [{"id": item_id, "quantity": 1}],
+    }
+
+    def place(_):
+        client = campus.app.test_client()
+        with client.session_transaction() as sess:
+            sess.update(role="student", student_id="S301")
+        response = client.post("/order", json=payload)
+        return response.status_code, response.get_json()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        outcomes = list(pool.map(place, (1, 2)))
+
+    assert [status for status, _ in outcomes] == [200, 200]
+    assert outcomes[0][1]["orderId"] == outcomes[1][1]["orderId"]
+    conn = campus.get_db()
+    assert conn.execute("SELECT COUNT(*) FROM orders").fetchone()[0] == 1
+    conn.close()
 
 
 def test_sales_analytics_counts_only_collected_orders(app, student, monkeypatch):
@@ -77,6 +160,7 @@ def test_sales_analytics_counts_only_collected_orders(app, student, monkeypatch)
     item_id, price = conn.execute("SELECT id,price FROM menu WHERE available=1 LIMIT 1").fetchone()
     conn.close()
     response = student.post("/order", json={"pickup_time":"5:00 PM","location":"Block 1",
+        "idempotency_key":"analytics-order-key",
         "items":[{"id":item_id,"quantity":2}]})
     assert response.status_code == 200
     order_id = response.get_json()["orderId"]

@@ -40,8 +40,17 @@ class ConsoleEmailBackend:
 class SesEmailBackend:
     def __init__(self, region, from_address):
         import boto3
+        from botocore.config import Config
 
-        self._client = boto3.client("sesv2", region_name=region)
+        self._client = boto3.client(
+            "sesv2",
+            region_name=region,
+            config=Config(
+                connect_timeout=2,
+                read_timeout=5,
+                retries={"mode": "standard", "max_attempts": 3},
+            ),
+        )
         self._from_address = from_address
 
     def send(self, message):

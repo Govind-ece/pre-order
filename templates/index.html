@@ -813,6 +813,7 @@
   let menu = [];
   let cart = {};
   let activeCategory = 'All';
+  let pendingOrderRequest = null;
 
   /* ── Load menu ── */
   async function loadMenu() {
@@ -959,6 +960,14 @@
     if (!keys.length) { showToast('Add at least one item first.', 'error'); return; }
 
     const items = keys.map(id => ({ id: parseInt(id), quantity: cart[id] }));
+    const orderPayload = { pickup_time: pickup, location, items };
+    const serializedPayload = JSON.stringify(orderPayload);
+    if (!pendingOrderRequest || pendingOrderRequest.payload !== serializedPayload) {
+      pendingOrderRequest = {
+        payload: serializedPayload,
+        key: crypto.randomUUID().replace(/-/g, '')
+      };
+    }
     const btn = fromDrawer ? document.getElementById('drawerOrderBtn') : document.getElementById('placeOrderBtn');
     btn.disabled = true;
     btn.textContent = 'Placing…';
@@ -967,7 +976,7 @@
       const res = await fetch('/order', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-CSRFToken': CSRF_TOKEN },
-        body: JSON.stringify({ pickup_time: pickup, location, items })
+        body: JSON.stringify({ ...orderPayload, idempotency_key: pendingOrderRequest.key })
       });
       const data = await res.json();
 
@@ -977,6 +986,7 @@
         document.getElementById('modalDetails').textContent =
           `Pickup today at ${pickup} · ${location} · Total: ₹${data.totalAmount}`;
         document.getElementById('successModal').classList.add('open');
+        pendingOrderRequest = null;
         cart = {};
         renderMenu();
         updateCart();
