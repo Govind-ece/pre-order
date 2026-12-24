@@ -10,6 +10,9 @@ from flask_wtf.csrf import CSRFProtect
 from werkzeug.security import check_password_hash, generate_password_hash
 
 BASE_DIR = Path(__file__).resolve().parent
+
+# On Render the persistent disk is mounted at /data; fall back to local for dev.
+_data_dir = Path("/data") if Path("/data").is_dir() else BASE_DIR
 INDIA = timezone(timedelta(hours=5, minutes=30), "Asia/Kolkata")
 PICKUP_SLOTS = (
     "8:00 AM", "8:30 AM", "9:00 AM", "9:30 AM", "10:00 AM", "10:30 AM",
