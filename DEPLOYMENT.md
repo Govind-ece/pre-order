@@ -2,6 +2,16 @@
 
 Campus Eats reads `SECRET_KEY`, `ADMIN_USERNAME`, `ADMIN_PASSWORD`, `TOTP_ENCRYPTION_KEY`, and `RECOVERY_CODE_HMAC_KEY` from the environment. Set unique values in your secret manager; never commit `.env` or print secret values in deployment logs. Generate `TOTP_ENCRYPTION_KEY` with `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"` and generate `RECOVERY_CODE_HMAC_KEY` separately with `python -c "import base64,secrets; print(base64.urlsafe_b64encode(secrets.token_bytes(32)).decode())"`. The application rejects missing, malformed, or identical current key material.
 
+## Student email verification
+
+Configure `APP_ENV=production`, `EMAIL_BACKEND=ses`, `PUBLIC_BASE_URL=https://<your-verified-host>`, `AWS_REGION`, and `EMAIL_FROM_ADDRESS`. The sender identity must be verified in Amazon SES. Grant the application identity only the SES send permissions it needs; use an instance/task role or the standard AWS credential chain, not hardcoded credentials. SES sandbox restrictions and production access are managed separately in AWS; the application does not assume they have been removed.
+
+The development-only `console` email backend is rejected in production. Verification tokens are random, single-use, expire after 30 minutes, and are stored only as hashes. The email link keeps the token in the URL fragment until the user submits the CSRF-protected verification form, so it is not sent in the HTTP request path. Production delivery errors must be monitored through application/provider health metrics; token contents are not written to production logs.
+
+Existing student rows migrate with no email and `email_verified=0`; existing student IDs, order ownership, and history are retained. Students associate an actual address through **Add and verify your email**, authenticating with both their existing student ID and password. Student ID alone does not authenticate, existing addresses are never invented or automatically verified, and email login is enabled only after verification. Registration, verification, and resend routes are rate-limited and use generic responses where account existence could otherwise be disclosed.
+
+The current in-memory rate limiter is per process only. For multiple workers or AWS Lambda instances, replace it with a shared backend before relying on registration, login, or verification limits.
+
 Keep the existing `TOTP_ENCRYPTION_KEY` unchanged during this upgrade so stored encrypted TOTP seeds remain decryptable. Back up the database and that key in separate, access-controlled locations. Rotating the TOTP key requires a planned decrypt-and-re-encrypt migration while the old key is available; this release does not silently replace it.
 
 Before the first admin login, run `py -m flask --app app create-admin-enrollment-secret --expires-minutes 30` from a trusted operator terminal. The command prints a random, one-time enrollment secret once; deliver it out of band and do not put it in chat, tickets, shell history, or logs. The database stores only its hash and expiry. The admin must submit it with the configured admin credentials, then verify TOTP enrollment. The token expires and cannot be reused. There is no public admin-registration route.

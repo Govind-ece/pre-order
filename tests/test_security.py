@@ -3,7 +3,9 @@ import re
 import hashlib
 import hmac
 import json
+import secrets
 import sqlite3
+import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
@@ -14,13 +16,19 @@ import pytest
 from cryptography.fernet import Fernet
 
 import app as campus
+from email_delivery import EmailMessage, SesEmailBackend, create_email_backend
 
 
 def _add_student():
     conn = campus.get_db()
     conn.execute(
-        "INSERT OR REPLACE INTO students(student_id,name,phone,password) VALUES(?,?,?,?)",
-        ("LOGIN1", "Login Test", "555-0100", campus.generate_password_hash("student-password")),
+        """INSERT OR REPLACE INTO students
+           (student_id,name,phone,password,email,email_verified,email_verified_at)
+           VALUES(?,?,?,?,?,1,'2026-01-01T00:00:00Z')""",
+        (
+            "LOGIN1", "Login Test", "555-0100",
+            campus.generate_password_hash("student-password"), "login1@example.com",
+        ),
     )
     conn.commit()
     conn.close()
@@ -39,6 +47,12 @@ def _fetchone(query, params=()):
         return conn.execute(query, params).fetchone()
     finally:
         conn.close()
+
+
+def _student_login_error(response):
+    match = re.search(r'<div class="error">(.*?)</div>', response.get_data(as_text=True), re.S)
+    assert match
+    return match.group(1)
 
 
 def _enroll_admin(client, now=None):
@@ -70,12 +84,12 @@ def _enroll_admin(client, now=None):
 
 def test_student_login_is_rate_limited_and_uses_generic_errors(client):
     responses = [
-        client.post("/student/login", data={"student_id": "missing", "password": "wrong"})
+        client.post("/student/login", data={"email": "missing@example.com", "password": "wrong"})
         for _ in range(5)
     ]
     assert all(response.status_code == 200 for response in responses)
-    assert len({response.get_data(as_text=True) for response in responses}) == 1
-    assert client.post("/student/login", data={"student_id": "LOGIN1", "password": "wrong"}).status_code == 429
+    assert len({_student_login_error(response) for response in responses}) == 1
+    assert client.post("/student/login", data={"email": "login1@example.com", "password": "wrong"}).status_code == 429
 
 
 def test_admin_login_is_rate_limited(client):
@@ -97,7 +111,7 @@ def test_student_login_refreshes_session_and_sets_eight_hour_cookie(client, app)
     _add_student()
     with client.session_transaction() as sess:
         sess["pre_auth_state"] = "discard"
-    response = client.post("/student/login", data={"student_id": "LOGIN1", "password": "student-password"})
+    response = client.post("/student/login", data={"email": "LOGIN1@EXAMPLE.COM", "password": "student-password"})
     assert response.status_code == 302
     with client.session_transaction() as sess:
         assert sess["role"] == "student"
@@ -575,3 +589,328 @@ def test_legacy_picked_up_status_migrates_to_collected(app):
     conn.close()
     assert status == "collected"
     assert tuple(history) == ("picked_up", "collected", "system")
+
+
+def _register_student(client, **overrides):
+    form = {
+        "name": "New Student",
+        "student_id": "NEW100",
+        "phone": "555-0199",
+        "email": "New.Student@example.com",
+        "password": "registration-password",
+        "confirm_password": "registration-password",
+    }
+    form.update(overrides)
+    return client.post("/student/register", data=form)
+
+
+def _latest_verification_token():
+    message = campus.email_backend.messages[-1]
+    match = re.search(r"#([A-Za-z0-9_-]{40,60})", message.text_body)
+    assert match
+    return match.group(1)
+
+
+def test_registration_normalizes_email_and_stores_only_expiring_token_hash(client):
+    response = _register_student(client, email="  New.Student@Example.COM  ")
+    assert response.status_code == 202
+    assert "If the details are eligible" in response.get_data(as_text=True)
+    record = _fetchone(
+        """SELECT student_id,email,email_verified,email_verified_at,password
+           FROM students WHERE student_id='NEW100'"""
+    )
+    assert record["email"] == "new.student@example.com"
+    assert record["email_verified"] == 0
+    assert record["email_verified_at"] is None
+    assert record["password"] != "registration-password"
+    message = campus.email_backend.messages[-1]
+    token = _latest_verification_token()
+    assert message.recipient == record["email"]
+    assert token not in response.get_data(as_text=True)
+    verification = _fetchone(
+        """SELECT token_hash,expires_at,consumed_at
+           FROM student_email_verifications WHERE student_id='NEW100'"""
+    )
+    assert verification["token_hash"] == hashlib.sha256(token.encode("ascii")).hexdigest()
+    assert token not in verification["token_hash"]
+    assert verification["consumed_at"] is None
+    assert verification["expires_at"] > datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def test_duplicate_normalized_email_and_student_id_use_generic_registration_response(client):
+    first = _register_student(client)
+    duplicate_email = _register_student(
+        client, student_id="NEW101", email="NEW.STUDENT@EXAMPLE.COM"
+    )
+    duplicate_student_id = _register_student(
+        client, email="another@example.com"
+    )
+    assert first.status_code == duplicate_email.status_code == duplicate_student_id.status_code == 202
+    assert first.get_data(as_text=True) == duplicate_email.get_data(as_text=True)
+    assert first.get_data(as_text=True) == duplicate_student_id.get_data(as_text=True)
+    assert len(campus.email_backend.messages) == 1
+    assert _fetchone("SELECT COUNT(*) FROM students WHERE email='new.student@example.com'")[0] == 1
+
+
+def test_verification_is_single_use_and_never_authenticates_automatically(client):
+    assert _register_student(client).status_code == 202
+    token = _latest_verification_token()
+    page = client.get("/student/verify-email")
+    assert page.status_code == 200
+    assert token not in page.get_data(as_text=True)
+    nonce = re.search(
+        r"script-src 'self' 'nonce-([^']+)'",
+        page.headers["Content-Security-Policy"],
+    ).group(1)
+    assert f'<script nonce="{nonce}">' in page.get_data(as_text=True)
+    response = client.post("/student/verify-email", data={"token": token})
+    assert response.status_code == 200
+    assert "Your email is verified" in response.get_data(as_text=True)
+    assert _fetchone("SELECT email_verified FROM students WHERE student_id='NEW100'")[0] == 1
+    assert _fetchone(
+        "SELECT consumed_at FROM student_email_verifications WHERE student_id='NEW100'"
+    )[0] is not None
+    with client.session_transaction() as sess:
+        assert sess.get("role") != "student"
+    assert client.post("/student/verify-email", data={"token": token}).status_code == 400
+
+
+def test_invalid_and_expired_verification_tokens_are_rejected(client):
+    assert _register_student(client).status_code == 202
+    token = _latest_verification_token()
+    assert client.post(
+        "/student/verify-email", data={"token": secrets.token_urlsafe(32)}
+    ).status_code == 400
+    conn = campus.get_db()
+    conn.execute(
+        """UPDATE student_email_verifications SET expires_at='2000-01-01T00:00:00Z'
+           WHERE student_id='NEW100'"""
+    )
+    conn.commit()
+    conn.close()
+    response = client.post("/student/verify-email", data={"token": token})
+    assert response.status_code == 400
+    assert _fetchone("SELECT email_verified FROM students WHERE student_id='NEW100'")[0] == 0
+
+
+def test_student_login_requires_verified_email_and_uses_generic_errors(client, app):
+    assert _register_student(client).status_code == 202
+    unverified = client.post(
+        "/student/login",
+        data={"email": "new.student@example.com", "password": "registration-password"},
+    )
+    verified_wrong_password = client.post(
+        "/student/login", data={"email": "s100@example.com", "password": "wrong"}
+    )
+    unknown = client.post(
+        "/student/login", data={"email": "unknown@example.com", "password": "wrong"}
+    )
+    student_id_login = client.post(
+        "/student/login", data={"email": "S100", "password": "test-only"}
+    )
+    assert unverified.status_code == verified_wrong_password.status_code == unknown.status_code == student_id_login.status_code == 200
+    assert len({
+        _student_login_error(unverified),
+        _student_login_error(verified_wrong_password),
+        _student_login_error(unknown),
+        _student_login_error(student_id_login),
+    }) == 1
+    token = _latest_verification_token()
+    assert client.post("/student/verify-email", data={"token": token}).status_code == 200
+    assert client.post(
+        "/student/login",
+        data={"email": "NEW.STUDENT@EXAMPLE.COM", "password": "registration-password"},
+    ).status_code == 302
+    with client.session_transaction() as sess:
+        assert sess["role"] == "student"
+        assert sess["student_id"] == "NEW100"
+
+
+def test_existing_student_can_link_real_email_without_losing_orders(client, app, tmp_path):
+    db_path = tmp_path / "existing-student.db"
+    conn = sqlite3.connect(db_path)
+    conn.execute(
+        """CREATE TABLE students(
+             id INTEGER PRIMARY KEY,student_id TEXT UNIQUE NOT NULL,
+             name TEXT NOT NULL,phone TEXT NOT NULL,password TEXT NOT NULL
+           )"""
+    )
+    conn.execute(
+        "INSERT INTO students VALUES(1,'OLD100','Existing Student','555-0111',?)",
+        (campus.generate_password_hash("existing-password"),),
+    )
+    conn.execute(
+        """CREATE TABLE orders(
+             id INTEGER PRIMARY KEY,student_name TEXT NOT NULL,student_id TEXT NOT NULL,
+             phone TEXT NOT NULL,order_time TEXT NOT NULL,pickup_time TEXT NOT NULL,
+             total_amount REAL NOT NULL,status TEXT,created_at TEXT
+           )"""
+    )
+    conn.execute(
+        """INSERT INTO orders VALUES
+           (41,'Existing Student','OLD100','555-0111','2026-01-01T00:00:00Z',
+            '8:00 AM',25,'pending','2026-01-01T00:00:00Z')"""
+    )
+    conn.commit()
+    conn.close()
+
+    old_path = app.config["DATABASE"]
+    app.config["DATABASE"] = str(db_path)
+    try:
+        campus.init_db()
+        migrated = _fetchone(
+            "SELECT email,email_verified FROM students WHERE student_id='OLD100'"
+        )
+        assert migrated["email"] is None
+        assert migrated["email_verified"] == 0
+        assert _fetchone("SELECT student_id FROM orders WHERE id=41")[0] == "OLD100"
+
+        response = client.post(
+            "/student/claim-email",
+            data={
+                "student_id": "OLD100",
+                "password": "existing-password",
+                "email": "Existing.Student@example.com",
+            },
+        )
+        assert response.status_code == 202
+        assert "If the account is eligible" in response.get_data(as_text=True)
+        with client.session_transaction() as sess:
+            assert sess.get("role") != "student"
+        token = _latest_verification_token()
+        assert _fetchone(
+            "SELECT email,email_verified FROM students WHERE student_id='OLD100'"
+        )[:] == ("existing.student@example.com", 0)
+        assert client.post("/student/verify-email", data={"token": token}).status_code == 200
+        assert client.post(
+            "/student/login",
+            data={"email": "existing.student@example.com", "password": "existing-password"},
+        ).status_code == 302
+        assert _fetchone("SELECT student_id FROM orders WHERE id=41")[0] == "OLD100"
+    finally:
+        app.config["DATABASE"] = old_path
+
+
+def test_resend_rotates_token_uses_generic_response_and_is_rate_limited(client):
+    assert _register_student(client).status_code == 202
+    old_token = _latest_verification_token()
+    request_data = {"email": "NEW.STUDENT@EXAMPLE.COM"}
+    first = client.post("/student/resend-verification", data=request_data)
+    second = client.post(
+        "/student/resend-verification",
+        data={"email": "nobody@example.com"},
+        environ_overrides={"REMOTE_ADDR": "198.51.100.91"},
+    )
+    assert first.status_code == second.status_code == 202
+    assert first.get_data(as_text=True) == second.get_data(as_text=True)
+    new_token = _latest_verification_token()
+    assert new_token != old_token
+    assert client.post("/student/verify-email", data={"token": old_token}).status_code == 400
+    for _ in range(2):
+        assert client.post("/student/resend-verification", data=request_data).status_code == 202
+    blocked = client.post("/student/resend-verification", data=request_data)
+    assert blocked.status_code == 429
+    assert len(campus.email_backend.messages) == 4
+
+
+def test_registration_and_email_routes_enforce_csrf(client, app):
+    app.config["WTF_CSRF_ENABLED"] = True
+    try:
+        assert client.post(
+            "/student/register",
+            data={
+                "name": "New", "student_id": "NEW101", "phone": "555-0101",
+                "email": "new101@example.com", "password": "pass123",
+                "confirm_password": "pass123",
+            },
+        ).status_code == 400
+        assert client.post(
+            "/student/resend-verification", data={"email": "new101@example.com"}
+        ).status_code == 400
+        assert client.post(
+            "/student/claim-email",
+            data={"student_id": "OLD100", "password": "x", "email": "old@example.com"},
+        ).status_code == 400
+        assert client.post("/student/verify-email", data={"token": secrets.token_urlsafe(32)}).status_code == 400
+    finally:
+        app.config["WTF_CSRF_ENABLED"] = False
+
+
+def test_registration_and_verification_routes_are_rate_limited(client):
+    for index in range(5):
+        response = _register_student(
+            client,
+            student_id=f"RATE{index}",
+            email=f"rate{index}@example.com",
+        )
+        assert response.status_code == 202
+    assert _register_student(
+        client, student_id="RATE5", email="rate5@example.com"
+    ).status_code == 429
+    for _ in range(10):
+        assert client.post(
+            "/student/verify-email", data={"token": "invalid-token"}
+        ).status_code == 400
+    assert client.post(
+        "/student/verify-email", data={"token": "invalid-token"}
+    ).status_code == 429
+    assert len(campus.email_backend.messages) == 5
+
+
+def test_unverified_legacy_session_cannot_access_student_routes(client):
+    assert _register_student(client).status_code == 202
+    with client.session_transaction() as sess:
+        sess.update(role="student", student_id="NEW100")
+    response = client.get("/my-orders")
+    assert response.status_code == 302
+    with client.session_transaction() as sess:
+        assert "role" not in sess
+
+
+def test_email_backend_prevents_console_delivery_in_production(monkeypatch):
+    with pytest.raises(RuntimeError, match="only available in development"):
+        create_email_backend("console", "production")
+
+    sent = []
+
+    class FakeClient:
+        def send_email(self, **kwargs):
+            sent.append(kwargs)
+
+    class FakeBoto3:
+        @staticmethod
+        def client(service, region_name):
+            assert service == "sesv2"
+            assert region_name == "us-east-1"
+            return FakeClient()
+
+    monkeypatch.setitem(sys.modules, "boto3", FakeBoto3)
+    backend = SesEmailBackend("us-east-1", "no-reply@example.com")
+    backend.send(EmailMessage("student@example.com", "Verify", "verification-link"))
+    assert sent == [{
+        "FromEmailAddress": "no-reply@example.com",
+        "Destination": {"ToAddresses": ["student@example.com"]},
+        "Content": {
+            "Simple": {
+                "Subject": {"Data": "Verify", "Charset": "UTF-8"},
+                "Body": {"Text": {"Data": "verification-link", "Charset": "UTF-8"}},
+            }
+        },
+    }]
+
+
+def test_email_delivery_failure_is_logged_without_exposing_token(client, monkeypatch, caplog):
+    captured = {}
+
+    def fail_delivery(message):
+        captured["body"] = message.text_body
+        raise RuntimeError("provider unavailable")
+
+    monkeypatch.setattr(campus.email_backend, "send", fail_delivery)
+    response = _register_student(client)
+    token = re.search(r"#([A-Za-z0-9_-]{40,60})", captured["body"]).group(1)
+    assert response.status_code == 202
+    assert "If the details are eligible" in response.get_data(as_text=True)
+    assert "Student verification email delivery failed" in caplog.text
+    assert token not in caplog.text
+    assert token not in response.get_data(as_text=True)

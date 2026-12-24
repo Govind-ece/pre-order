@@ -19,8 +19,11 @@ import pyotp
 from cryptography.fernet import Fernet, InvalidToken
 from flask import Flask, g, jsonify, redirect, render_template, request, session, url_for
 from flask_wtf.csrf import CSRFProtect
+from email_validator import EmailNotValidError, validate_email
 from werkzeug.exceptions import HTTPException
 from werkzeug.security import check_password_hash, generate_password_hash
+
+from email_delivery import EmailMessage, email_backend_from_environment
 
 BASE_DIR = Path(__file__).resolve().parent
 
@@ -46,6 +49,7 @@ CATEGORIES = {"Breakfast", "Main Course", "Snacks", "Beverages"}
 RATE_LIMIT_WINDOW_SECONDS = 15 * 60
 ADMIN_MFA_PENDING_SECONDS = 10 * 60
 RECOVERY_CODE_COUNT = 10
+DUMMY_PASSWORD_HASH = generate_password_hash(secrets.token_urlsafe(32))
 
 # Load local development settings without another dependency. Process variables
 # take precedence over values in .env.
@@ -101,6 +105,11 @@ if legacy_recovery_hmac_key:
     if legacy_recovery_key_material == recovery_key_material:
         raise RuntimeError("Legacy and current recovery-code HMAC keys must be distinct.")
 
+app_environment, email_backend_name, email_backend = email_backend_from_environment()
+public_base_url = os.environ.get("PUBLIC_BASE_URL", "").strip().rstrip("/")
+if app_environment == "production" and not public_base_url.startswith("https://"):
+    raise RuntimeError("Production requires an HTTPS PUBLIC_BASE_URL.")
+
 app = Flask(__name__)
 app.config.update(
     SECRET_KEY=secret,
@@ -121,6 +130,12 @@ app.config.update(
         legacy_recovery_hmac_key.encode("ascii") if legacy_recovery_hmac_key else None
     ),
     LEGACY_RECOVERY_CODE_HMAC_KEY_ID=legacy_recovery_hmac_key_id,
+    APP_ENV=app_environment,
+    EMAIL_BACKEND=email_backend_name,
+    EMAIL_FROM_ADDRESS=os.environ.get("EMAIL_FROM_ADDRESS", ""),
+    AWS_REGION=os.environ.get("AWS_REGION") or os.environ.get("AWS_DEFAULT_REGION", ""),
+    PUBLIC_BASE_URL=public_base_url,
+    EMAIL_VERIFICATION_TOKEN_MINUTES=30,
 )
 Fernet(app.config["TOTP_ENCRYPTION_KEY"])
 csrf = CSRFProtect(app)
@@ -162,7 +177,20 @@ login_rate_limiter = InMemoryRateLimiter()
 def login_required_student(view):
     @wraps(view)
     def wrapped(*args, **kwargs):
-        if session.get("role") != "student":
+        student_id = session.get("student_id")
+        if session.get("role") != "student" or not student_id:
+            session.clear()
+            return redirect(url_for("student_login"))
+        conn = get_db()
+        try:
+            student = conn.execute(
+                "SELECT email,email_verified FROM students WHERE student_id=?",
+                (student_id,),
+            ).fetchone()
+        finally:
+            conn.close()
+        if not student or not student["email"] or not student["email_verified"]:
+            session.clear()
             return redirect(url_for("student_login"))
         return view(*args, **kwargs)
     return wrapped
@@ -192,6 +220,53 @@ def constant_time_equal(candidate, expected):
     if not isinstance(candidate, str) or not isinstance(expected, str):
         return False
     return hmac.compare_digest(candidate.encode("utf-8"), expected.encode("utf-8"))
+
+
+def normalize_student_email(value):
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        return validate_email(value.strip(), check_deliverability=False).normalized.casefold()
+    except EmailNotValidError:
+        return None
+
+
+def create_student_verification_token(conn, student_id):
+    token = secrets.token_urlsafe(32)
+    now = datetime.now(timezone.utc)
+    conn.execute(
+        """INSERT INTO student_email_verifications
+           (student_id,token_hash,created_at,expires_at,consumed_at)
+           VALUES(?,?,?,?,NULL)
+           ON CONFLICT(student_id) DO UPDATE SET
+             token_hash=excluded.token_hash,created_at=excluded.created_at,
+             expires_at=excluded.expires_at,consumed_at=NULL""",
+        (
+            student_id,
+            hashlib.sha256(token.encode("ascii")).hexdigest(),
+            now.isoformat().replace("+00:00", "Z"),
+            (now + timedelta(minutes=app.config["EMAIL_VERIFICATION_TOKEN_MINUTES"]))
+            .isoformat().replace("+00:00", "Z"),
+        ),
+    )
+    return token
+
+
+def deliver_student_verification_email(recipient, token):
+    base_url = app.config["PUBLIC_BASE_URL"] or "http://localhost:5000"
+    verification_url = f"{base_url}{url_for('verify_student_email')}#{token}"
+    body = render_template(
+        "emails/student_verification.txt",
+        verification_url=verification_url,
+        expires_minutes=app.config["EMAIL_VERIFICATION_TOKEN_MINUTES"],
+    )
+    email_backend.send(
+        EmailMessage(
+            recipient=recipient,
+            subject="Verify your Campus Eats email",
+            text_body=body,
+        )
+    )
 
 
 def encrypt_totp_secret(secret_value):
@@ -442,7 +517,14 @@ def init_db():
         );
         CREATE TABLE IF NOT EXISTS students (
           id INTEGER PRIMARY KEY AUTOINCREMENT, student_id TEXT UNIQUE NOT NULL,
-          name TEXT NOT NULL, phone TEXT NOT NULL, password TEXT NOT NULL
+          name TEXT NOT NULL, phone TEXT NOT NULL, password TEXT NOT NULL,
+          email TEXT, email_verified INTEGER NOT NULL DEFAULT 0,
+          email_verified_at TEXT
+        );
+        CREATE TABLE IF NOT EXISTS student_email_verifications (
+          student_id TEXT PRIMARY KEY, token_hash TEXT NOT NULL UNIQUE,
+          created_at TEXT NOT NULL, expires_at TEXT NOT NULL, consumed_at TEXT,
+          FOREIGN KEY(student_id) REFERENCES students(student_id) ON DELETE CASCADE
         );
         CREATE TABLE IF NOT EXISTS settings (
           key TEXT PRIMARY KEY, value TEXT NOT NULL
@@ -486,6 +568,11 @@ def init_db():
     migrations = {
         "orders": {"location": "TEXT DEFAULT ''", "pickup_date": "TEXT"},
         "order_items": {"item_name": "TEXT"},
+        "students": {
+            "email": "TEXT",
+            "email_verified": "INTEGER NOT NULL DEFAULT 0",
+            "email_verified_at": "TEXT",
+        },
         "admin_mfa": {
             "recovery_hash_key_id": "TEXT NOT NULL DEFAULT 'legacy-v1'",
             "last_totp_step": "INTEGER NOT NULL DEFAULT -1",
@@ -496,6 +583,30 @@ def init_db():
         for name, definition in cols.items():
             if name not in existing:
                 cur.execute(f"ALTER TABLE {table} ADD COLUMN {name} {definition}")
+    seen_emails = set()
+    try:
+        for row in cur.execute(
+            "SELECT id,email FROM students WHERE email IS NOT NULL AND email!=''"
+        ).fetchall():
+            normalized_email = normalize_student_email(row["email"])
+            if not normalized_email or normalized_email in seen_emails:
+                raise ValueError("Student email values are invalid or duplicated.")
+            seen_emails.add(normalized_email)
+            if normalized_email != row["email"]:
+                cur.execute(
+                    "UPDATE students SET email=? WHERE id=?",
+                    (normalized_email, row["id"]),
+                )
+    except ValueError:
+        conn.rollback()
+        conn.close()
+        raise RuntimeError(
+            "Existing student emails require manual normalization before migration."
+        ) from None
+    cur.execute(
+        """CREATE UNIQUE INDEX IF NOT EXISTS uq_students_normalized_email
+           ON students(email) WHERE email IS NOT NULL AND email!=''"""
+    )
     # Convert legacy local-time order timestamps to explicit UTC once. The old
     # application wrote naive local timestamps on an India-based campus.
     cur.execute("INSERT OR IGNORE INTO settings(key,value) VALUES('timestamps_utc_migrated','0')")
@@ -632,21 +743,27 @@ def student_login():
     if request.method == "POST":
         if not login_rate_limiter.allow("student", client_ip(), 5):
             return render_template("student_login.html", error="Too many sign-in attempts. Try again later."), 429
-        sid, password = request.form.get("student_id", "").strip(), request.form.get("password", "")
+        email = normalize_student_email(request.form.get("email", ""))
+        password = request.form.get("password", "")
         conn = get_db()
-        student = conn.execute("SELECT * FROM students WHERE student_id=?", (sid,)).fetchone()
-        valid = False
-        if student:
-            try:
-                valid = check_password_hash(student["password"], password)
-            except (ValueError, TypeError):
-                valid = False
+        student = conn.execute(
+            """SELECT student_id,password FROM students
+               WHERE email=? AND email_verified=1""",
+            (email or "",),
+        ).fetchone()
+        try:
+            password_valid = check_password_hash(
+                student["password"] if student else DUMMY_PASSWORD_HASH,
+                password,
+            )
+        except (ValueError, TypeError):
+            password_valid = False
         conn.close()
-        if valid:
+        if student and password_valid:
             login_rate_limiter.clear("student", client_ip())
             refresh_session(role="student", student_id=student["student_id"])
             return redirect(url_for("index"))
-        error = "Invalid Student ID or password."
+        error = "Invalid email or password."
     return render_template("student_login.html", error=error)
 
 
@@ -658,22 +775,204 @@ def student_register():
     if request.method == "POST":
         name, sid = request.form.get("name", "").strip(), request.form.get("student_id", "").strip()
         phone, password = request.form.get("phone", "").strip(), request.form.get("password", "")
-        if not all((name, sid, phone, password, request.form.get("confirm_password", ""))):
+        email = normalize_student_email(request.form.get("email", ""))
+        if not login_rate_limiter.allow("student-register", client_ip(), 5):
+            error = "Too many registration attempts. Try again later."
+        elif not all((name, sid, phone, password, request.form.get("confirm_password", ""))):
             error = "All fields are required."
+        elif not email:
+            error = "Enter a valid email address."
         elif password != request.form.get("confirm_password"):
             error = "Passwords do not match."
         else:
             conn = get_db()
+            token = None
             try:
-                conn.execute("INSERT INTO students (student_id,name,phone,password) VALUES (?,?,?,?)",
-                             (sid, name, phone, generate_password_hash(password)))
+                conn.execute("BEGIN IMMEDIATE")
+                conn.execute(
+                    """INSERT INTO students
+                       (student_id,name,phone,password,email,email_verified)
+                       VALUES (?,?,?,?,?,0)""",
+                    (sid, name, phone, generate_password_hash(password), email),
+                )
+                token = create_student_verification_token(conn, sid)
                 conn.commit()
-                success = "Account created! You can now log in."
             except sqlite3.IntegrityError:
-                error = "Student ID already registered."
+                conn.rollback()
             finally:
                 conn.close()
-    return render_template("student_register.html", error=error, success=success)
+            if token:
+                try:
+                    deliver_student_verification_email(email, token)
+                except Exception:
+                    app.logger.exception("Student verification email delivery failed.")
+            success = (
+                "If the details are eligible, verification instructions will be sent "
+                "to that email address."
+            )
+    return render_template("student_register.html", error=error, success=success), (
+        429 if error and error.startswith("Too many") else 202 if success else 200
+    )
+
+
+@app.route("/student/claim-email", methods=["GET", "POST"])
+def claim_student_email():
+    if session.get("role") == "student":
+        return redirect(url_for("index"))
+    if request.method == "GET":
+        return render_template("student_claim_email.html", error=None, success=None)
+    if not login_rate_limiter.allow("student-email-claim", client_ip(), 5):
+        return render_template(
+            "student_claim_email.html",
+            error="Too many attempts. Try again later.",
+            success=None,
+        ), 429
+
+    student_id = request.form.get("student_id", "").strip()
+    password = request.form.get("password", "")
+    email = normalize_student_email(request.form.get("email", ""))
+    token = None
+    if student_id and password and email:
+        conn = get_db()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            student = conn.execute(
+                "SELECT password,email_verified FROM students WHERE student_id=?",
+                (student_id,),
+            ).fetchone()
+            password_valid = False
+            if student:
+                try:
+                    password_valid = check_password_hash(student["password"], password)
+                except (ValueError, TypeError):
+                    password_valid = False
+            if password_valid and not student["email_verified"]:
+                conn.execute(
+                    """UPDATE students SET email=?,email_verified=0,email_verified_at=NULL
+                       WHERE student_id=?""",
+                    (email, student_id),
+                )
+                token = create_student_verification_token(conn, student_id)
+                conn.commit()
+            else:
+                conn.rollback()
+        except sqlite3.IntegrityError:
+            conn.rollback()
+        finally:
+            conn.close()
+    if token:
+        try:
+            deliver_student_verification_email(email, token)
+        except Exception:
+            app.logger.exception("Student verification email delivery failed.")
+    return render_template(
+        "student_claim_email.html",
+        error=None,
+        success=(
+            "If the account is eligible, verification instructions will be sent "
+            "to that email address."
+        ),
+    ), 202
+
+
+@app.route("/student/resend-verification", methods=["POST"])
+def resend_student_verification():
+    if not login_rate_limiter.allow("student-resend-ip", client_ip(), 3):
+        return render_template(
+            "student_login.html", error="Too many requests. Try again later."
+        ), 429
+    email = normalize_student_email(request.form.get("email", ""))
+    rate_key = hashlib.sha256((email or "invalid").encode("utf-8")).hexdigest()
+    allowed_for_email = login_rate_limiter.allow("student-resend-email", rate_key, 3)
+    token = None
+    if email and allowed_for_email:
+        conn = get_db()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            student = conn.execute(
+                """SELECT student_id FROM students
+                   WHERE email=? AND email_verified=0""",
+                (email,),
+            ).fetchone()
+            if student:
+                token = create_student_verification_token(conn, student["student_id"])
+                conn.commit()
+            else:
+                conn.rollback()
+        finally:
+            conn.close()
+    if token:
+        try:
+            deliver_student_verification_email(email, token)
+        except Exception:
+            app.logger.exception("Student verification email delivery failed.")
+    return render_template(
+        "student_login.html",
+        error=None,
+        notice="If the address is eligible, verification instructions will be sent.",
+    ), 202
+
+
+@app.route("/student/verify-email", methods=["GET", "POST"])
+def verify_student_email():
+    if request.method == "GET":
+        return render_template("student_verify_email.html", error=None, success=None)
+    if not login_rate_limiter.allow("student-email-verify", client_ip(), 10):
+        return render_template(
+            "student_verify_email.html",
+            error="Too many attempts. Try again later.",
+            success=None,
+        ), 429
+    token = request.form.get("token", "")
+    if not re.fullmatch(r"[A-Za-z0-9_-]{40,60}", token):
+        return render_template(
+            "student_verify_email.html",
+            error="This verification link is invalid or expired.",
+            success=None,
+        ), 400
+
+    now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+    token_hash = hashlib.sha256(token.encode("ascii")).hexdigest()
+    conn = get_db()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        verification = conn.execute(
+            """SELECT student_id FROM student_email_verifications
+               WHERE token_hash=? AND consumed_at IS NULL AND expires_at>?""",
+            (token_hash, now),
+        ).fetchone()
+        if not verification:
+            conn.rollback()
+            return render_template(
+                "student_verify_email.html",
+                error="This verification link is invalid or expired.",
+                success=None,
+            ), 400
+        consumed = conn.execute(
+            """UPDATE student_email_verifications SET consumed_at=?
+               WHERE student_id=? AND token_hash=? AND consumed_at IS NULL AND expires_at>?""",
+            (now, verification["student_id"], token_hash, now),
+        )
+        verified = conn.execute(
+            """UPDATE students SET email_verified=1,email_verified_at=?
+               WHERE student_id=? AND email IS NOT NULL AND email_verified=0""",
+            (now, verification["student_id"]),
+        )
+        if consumed.rowcount != 1 or verified.rowcount != 1:
+            conn.rollback()
+            return render_template(
+                "student_verify_email.html",
+                error="This verification link is invalid or expired.",
+                success=None,
+            ), 400
+        conn.commit()
+    finally:
+        conn.close()
+    return render_template(
+        "student_verify_email.html",
+        error=None,
+        success="Your email is verified. You can now sign in.",
+    )
 
 
 @app.route("/student/logout", methods=["POST"])
