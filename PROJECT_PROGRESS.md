@@ -2,6 +2,15 @@
 
 Updated: 2026-12-25
 
+## Local deployment-readiness validation attempt on main
+
+- Starting HEAD was `890479e28a3ce975a3237ede953957c046139ed9` on `main`; Git reported no accessible working-tree changes. The existing `_pytest_tmp/` access-denied warning remains.
+- Full available test command: `python -m pytest -q --ignore=_pytest_tmp --basetemp %TEMP%\p8-deploy-readiness-pytest -p no:cacheprovider` -> **79 passed, 12 skipped** in 36.92s. The 12 skipped tests are all `tests/test_postgres_integration.py`; their fixture skips when `TEST_POSTGRES_DATABASE_URL` is unset. These are not PostgreSQL passes.
+- PostgreSQL setup was blocked: no `postgres`, `pg_ctl`, `initdb`, or `psql` command/service or known standard local install was available. No test database was created, and no original, production, Neon, or real-user database was used.
+- Docker setup was blocked: `docker` is not installed or available on PATH; no Podman/nerdctl/buildah fallback is available. The production image was not built or launched. Container health/readiness, student/admin container workflows, Docker logs, and production-image runtime behavior were therefore not tested.
+- The available 79 tests passed, but do not replace the 12 PostgreSQL integration tests or the requested live-container checks for migrations, MFA concurrency/replay, shared rate limiting, idempotency, order-capacity locking, and student/admin workflows. No application behavior was changed.
+- Deployment handoff is not fully validated. Before AWS/Neon staging, run all 12 PostgreSQL integration tests and the complete suite against a disposable local PostgreSQL database, then build and launch the Docker image with synthetic configuration, verify `/healthz` and `/readyz` plus student/admin flows, and inspect container logs. AWS/Neon staging, CloudFormation/IAM/SSM/KMS, SES, CloudFront, DNS, monitoring, restore, and cost/load validation remain outstanding as listed above.
+
 ## Local merge handoff
 
 - Merged `integration/p8-ready` into local `main` with a normal `--no-ff` merge commit: `818dfe014c1e5bd3146874557bb166263d59bb53` (parents: original local main `eb4bc0781f7fb154b7d19549273e09b55806f189`, integration documentation checkpoint `c6802fff1668a7d74b8f2942a5180a01adb6a2c1`). The prior integrated code checkpoint `1d8d2eb1b3f0d630d588173a6b8d3b80c116347b` is preserved in integration history.
