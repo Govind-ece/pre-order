@@ -2,6 +2,18 @@
 
 Updated: 2026-12-25
 
+## Local merge handoff
+
+- Merged `integration/p8-ready` into local `main` with a normal `--no-ff` merge commit: `818dfe014c1e5bd3146874557bb166263d59bb53` (parents: original local main `eb4bc0781f7fb154b7d19549273e09b55806f189`, integration documentation checkpoint `c6802fff1668a7d74b8f2942a5180a01adb6a2c1`). The prior integrated code checkpoint `1d8d2eb1b3f0d630d588173a6b8d3b80c116347b` is preserved in integration history.
+- `integration/p8-ready` remains at `c6802fff1668a7d74b8f2942a5180a01adb6a2c1`; `feature/campus-eats-spec` remains at `b4664ee9eac81e7b47e58d9520a69523dd22ea07`; `p4-security-hardening` remains at `ac8b45bf4ddbd95e0026020d44bfbc1583d26e17`.
+- Post-merge safe test result: **79 passed** using `python -m pytest -q --ignore=tests/test_postgres_integration.py --ignore=_pytest_tmp --basetemp %TEMP%\p8-local-merge-pytest -p no:cacheprovider`. PostgreSQL integration tests were excluded because no disposable PostgreSQL server is available. The first non-PostgreSQL attempt failed collection when pytest entered inaccessible `_pytest_tmp/`; the successful rerun explicitly excluded it.
+- PostgreSQL integration validation is still required: provide a disposable local PostgreSQL runtime/database, run all 12 integration tests, then run the full suite. The prior recorded PostgreSQL run is historical and does not validate this merge in the current environment.
+- Docker/Lambda image build and launch remain unvalidated because Docker-compatible tooling is unavailable. AWS and Neon staging are outstanding, including CloudFormation/service validation, IAM/SSM/KMS, SES delivery/retry behavior, CloudFront OAC/body-hash/forwarded headers, Neon TLS/pooling, DNS/hosting cutover, monitoring and restore checks. No deployment or AWS/Neon connection was made.
+- Operational/security considerations: the database-backed rate limiter adds a short PostgreSQL transaction to each limited request and fails closed with 503 during database outages; size the database and Lambda concurrency together. SES retries can duplicate a verification email if a successful send response is lost. CloudWatch alarms have no notification actions. Validate secret rotation, backup/restore and least-privilege policies in staging. Budget for Lambda, CloudFront, SES, ECR/image storage, CloudWatch logs/alarms, and the PostgreSQL provider; no current-provider cost estimate or staging load measurement has been completed.
+- `git diff --check` passed for the merge diff. `SECURITY.md`, `static/manifest.json`, and both PWA icons have identical blobs to original local main; `Werkzeug>=3.1.0` is present. Known sensitive commits `91faa13`, `2860680`, and `af6948d` are not reachable from merged main. Tracked-file scan found `.env.example` only among environment/database/backup filename patterns.
+- `_pytest_tmp/` remains inaccessible (access denied); it was not inspected, changed, or deleted. Its contents are unverified. Git status reports no accessible changes before this handoff update.
+- This is a local handoff only. No fetch, push, deployment, AWS resource change, production database change, DNS change, or hosting cutover occurred. Local `main` tracks diverged from `origin/main`; remote refs were not modified.
+
 ## Checkpoint revalidation attempt
 
 - Requested checkpoint: `1d8d2eb1b3f0d630d588173a6b8d3b80c116347b` on `integration/p8-ready`; branch and HEAD match.
