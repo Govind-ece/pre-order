@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Verify student email — Campus Eats</title>
+  <style>
+    body { font-family: 'Segoe UI', sans-serif; background: #f3f4f6; margin: 0; padding: 24px; }
+    main { max-width: 440px; margin: 8vh auto; padding: 32px; background: white; border-radius: 16px; }
+    label { display: block; margin: 16px 0 6px; font-weight: 600; }
+    input { box-sizing: border-box; width: 100%; padding: 12px; border: 1px solid #cbd5e1; border-radius: 8px; }
+    button { width: 100%; margin-top: 20px; padding: 12px; border: 0; border-radius: 8px; color: white; background: #4f46e5; font-weight: 700; }
+    .message { padding: 12px; border-radius: 8px; background: #eef2ff; }
+    .error { background: #fee2e2; color: #991b1b; }
+    a { color: #4338ca; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>Add your email</h1>
+  <p>For an existing account, use your student ID and current password. Your account will not be signed in until the email is verified.</p>
+  {% if error %}<p class="message error">{{ error }}</p>{% endif %}
+  {% if success %}<p class="message">{{ success }}</p>{% endif %}
+  <form method="post" action="{{ url_for('claim_student_email') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <label for="student_id">Student ID</label>
+    <input id="student_id" name="student_id" autocomplete="username" required>
+    <label for="password">Current password</label>
+    <input id="password" name="password" type="password" autocomplete="current-password" required>
+    <label for="email">Email address</label>
+    <input id="email" name="email" type="email" autocomplete="email" required>
+    <button type="submit">Send verification email</button>
+  </form>
+  <p><a href="{{ url_for('student_login') }}">Return to sign in</a></p>
+</main>
+</body>
+</html>

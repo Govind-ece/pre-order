@@ -65,6 +65,21 @@
 
     header a:hover { background: rgba(255,255,255,0.3); }
 
+    .header-actions form { margin: 0; }
+    .header-actions button {
+      color: white;
+      font-weight: 600;
+      font-size: 0.85em;
+      background: rgba(255,255,255,0.18);
+      padding: 8px 16px;
+      border: 0;
+      border-radius: 8px;
+      white-space: nowrap;
+      cursor: pointer;
+      transition: background 0.2s;
+    }
+    .header-actions button:hover { background: rgba(255,255,255,0.3); }
+
     .live-dot {
       display: flex;
       align-items: center;
@@ -240,7 +255,10 @@
     .badge-pending   { background: #fef3c7; color: #d97706; }
     .badge-preparing { background: #dbeafe; color: #2563eb; }
     .badge-ready     { background: #dcfce7; color: #16a34a; }
-    .badge-picked_up { background: #f1f5f9; color: #64748b; }
+    .badge-approved  { background: #ede9fe; color: #6d28d9; }
+    .badge-collected { background: #f1f5f9; color: #64748b; }
+    .badge-rejected  { background: #fee2e2; color: #b91c1c; }
+    .badge-cancelled { background: #f1f5f9; color: #64748b; }
 
     .items-cell {
       max-width: 200px;
@@ -372,7 +390,14 @@
   <div class="header-actions">
     <span class="live-dot">Live</span>
     <a href="/">Student View</a>
-    <a href="/admin/logout">Logout</a>
+    <form method="post" action="{{ url_for('regenerate_admin_recovery_codes') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button type="submit">Regenerate recovery codes</button>
+    </form>
+    <form method="post" action="{{ url_for('admin_logout') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button type="submit">Logout</button>
+    </form>
   </div>
 </header>
 
@@ -405,16 +430,18 @@
   <div class="panel-top">
     <div class="panel-title">All Orders</div>
     <div class="controls">
-      <select id="statusFilter" onchange="applyFilters()">
+      <select id="statusFilter">
         <option value="all">All Statuses</option>
         <option value="pending">Pending</option>
+        <option value="approved">Approved</option>
         <option value="preparing">Preparing</option>
         <option value="ready">Ready</option>
-        <option value="picked_up">Picked Up</option>
+        <option value="collected">Collected</option>
+        <option value="rejected">Rejected</option>
         <option value="cancelled">Cancelled</option>
       </select>
-      <input type="text" id="searchInput" placeholder="Search name or ID" oninput="applyFilters()">
-      <button class="btn-refresh" onclick="loadOrders()">&#8635; Refresh</button>
+      <input type="text" id="searchInput" placeholder="Search name or ID">
+      <button class="btn-refresh" data-action="load-orders">&#8635; Refresh</button>
     </div>
   </div>
 
@@ -449,9 +476,9 @@
 
 <section class="orders-panel" style="padding-top:0">
   <div class="panel-top"><h2 class="panel-title">Menu Management</h2>
-    <button class="btn-refresh" onclick="openMenuForm()">Add menu item</button>
+    <button class="btn-refresh" data-action="open-menu-form">Add menu item</button>
   </div>
-  <form id="menuForm" style="display:none;background:white;padding:18px;border-radius:12px;margin-bottom:16px" onsubmit="saveMenuItem(event)">
+  <form id="menuForm" style="display:none;background:white;padding:18px;border-radius:12px;margin-bottom:16px">
     <input type="hidden" id="menuItemId">
     <input id="menuName" placeholder="Item name" maxlength="100" required>
     <input id="menuDescription" placeholder="Description" maxlength="500">
@@ -459,23 +486,31 @@
     <select id="menuCategory" required><option value="">Category</option><option>Breakfast</option><option>Main Course</option><option>Snacks</option><option>Beverages</option></select>
     <input id="menuImage" placeholder="Image URL (optional)">
     <button class="btn-refresh" type="submit">Save item</button>
-    <button type="button" onclick="closeMenuForm()">Cancel</button>
+    <button type="button" data-action="close-menu-form">Cancel</button>
   </form>
   <div id="menuItems"></div>
 </section>
 
 <section class="orders-panel" style="padding-top:0">
   <div class="panel-top"><h2 class="panel-title">Sales Analytics</h2>
-    <div class="controls"><select id="analyticsDays" onchange="loadAnalytics()"><option value="7">7 days</option><option value="30">30 days</option></select>
+    <div class="controls"><select id="analyticsDays"><option value="7">7 days</option><option value="30">30 days</option></select>
       <label>Orders per pickup slot <input id="slotLimit" type="number" min="1" max="500" value="{{ slot_limit }}" style="width:100px"></label>
-      <button class="btn-refresh" onclick="saveSlotLimit()">Save limit</button></div>
+      <button class="btn-refresh" data-action="save-slot-limit">Save limit</button></div>
   </div>
   <div id="analyticsDashboard" style="background:white;border-radius:12px;padding:18px"></div>
 </section>
 
+<section class="orders-panel" style="padding-top:0">
+  <div class="panel-top">
+    <h2 class="panel-title">Recent Admin Audit History</h2>
+    <button class="btn-refresh" data-action="load-audit">Refresh</button>
+  </div>
+  <div id="auditHistory" aria-live="polite"></div>
+</section>
+
 <div class="toast" id="toast"></div>
 
-<script>
+<script nonce="{{ csp_nonce }}">
   const CSRF_TOKEN = {{ csrf_token()|tojson }};
   function escapeHTML(value) {
     return String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -505,7 +540,7 @@
     document.getElementById('statPreparing').textContent = allOrders.filter(o => o.status === 'preparing').length;
     document.getElementById('statReady').textContent     = allOrders.filter(o => o.status === 'ready').length;
     const rev = allOrders
-      .filter(o => o.status === 'picked_up' && o.order_time && new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year:'numeric',month:'2-digit',day:'2-digit' }).format(new Date(o.order_time)) === today)
+      .filter(o => o.status === 'collected' && o.order_time && new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year:'numeric',month:'2-digit',day:'2-digit' }).format(new Date(o.order_time)) === today)
       .reduce((s, o) => s + o.total_amount, 0);
     document.getElementById('statRevenue').textContent = `Rs.${rev.toFixed(0)}`;
   }
@@ -528,11 +563,18 @@
   }
 
   function statusSelect(orderId, current) {
-    if (current === 'cancelled') return '<span class="badge badge-cancelled">Cancelled</span>';
-    const opts = ['pending','preparing','ready','picked_up']
-      .map(s => `<option value="${s}" ${current===s?'selected':''}>${s.replace('_',' ')}</option>`)
+    const transitions = {
+      pending: ['approved', 'rejected'],
+      approved: ['preparing'],
+      preparing: ['ready'],
+      ready: ['collected'],
+    };
+    const next = transitions[current] || [];
+    if (!next.length) return `<span class="badge badge-${escapeHTML(current)}">${escapeHTML(current.replace('_', ' '))}</span>`;
+    const opts = next
+      .map(s => `<option value="${s}">${s.replace('_',' ')}</option>`)
       .join('');
-    return `<select class="status-select" onchange="updateStatus(${orderId}, this.value)">${opts}</select>`;
+    return `<select class="status-select" data-action="update-status" data-order-id="${Number(orderId)}"><option value="">Update…</option>${opts}</select>`;
   }
 
   function openMenuForm(item) {
@@ -572,10 +614,10 @@
     allMenuItems = await res.json();
     document.getElementById('menuItems').innerHTML = allMenuItems.map(item => `
       <div style="display:flex;align-items:center;gap:12px;background:white;border-bottom:1px solid var(--border);padding:10px">
-        <img src="${safeImageUrl(item.image_url)}" onerror="this.onerror=null;this.src='/static/images/food-placeholder.svg'" alt="" width="56" height="56" style="object-fit:cover;border-radius:8px">
+        <img src="${safeImageUrl(item.image_url)}" data-fallback-image alt="" width="56" height="56" style="object-fit:cover;border-radius:8px">
         <span style="flex:1"><strong>${escapeHTML(item.name)}</strong> · ${escapeHTML(item.category)} · ₹${Number(item.price).toFixed(2)} ${item.available ? '' : '(Sold out)'}</span>
-        <button onclick="editMenuItem(${item.id})">Edit</button>
-        <button onclick="retireMenuItem(${item.id})">${item.available ? 'Mark sold out' : 'Restore'}</button>
+        <button data-action="edit-menu-item" data-item-id="${Number(item.id)}">Edit</button>
+        <button data-action="retire-menu-item" data-item-id="${Number(item.id)}">${item.available ? 'Mark sold out' : 'Restore'}</button>
       </div>`).join('') || '<p>No menu items yet.</p>';
   }
   async function loadAnalytics() {
@@ -586,7 +628,42 @@
     const best = data.best_sellers.map(row => `<li>${escapeHTML(row.name)} — ${row.quantity}</li>`).join('') || '<li>No sales yet</li>';
     const slots = data.busiest_slots.map(row => `<li>${escapeHTML(row.pickup_time)} — ${row.count}</li>`).join('') || '<li>No pickups yet</li>';
     const ratings = data.ratings.map(row => `<li>${escapeHTML(row.name)} — ${row.average} / 5 (${row.count})</li>`).join('') || '<li>No ratings yet</li>';
-    document.getElementById('analyticsDashboard').innerHTML = `<h3>Daily revenue (picked up)</h3>${daily}<h3>Best sellers</h3><ol>${best}</ol><h3>Busiest pickup slots</h3><ol>${slots}</ol><h3>Item ratings</h3><ul>${ratings}</ul>`;
+    document.getElementById('analyticsDashboard').innerHTML = `<h3>Daily revenue (collected)</h3>${daily}<h3>Best sellers</h3><ol>${best}</ol><h3>Busiest pickup slots</h3><ol>${slots}</ol><h3>Item ratings</h3><ul>${ratings}</ul>`;
+  }
+  async function loadAuditHistory() {
+    const container = document.getElementById('auditHistory');
+    try {
+      const response = await fetch('/admin/audit');
+      if (!response.ok) {
+        showToast('Could not load audit history.');
+        return;
+      }
+      const entries = await response.json();
+      container.replaceChildren();
+      if (!entries.length) {
+        const empty = document.createElement('p');
+        empty.textContent = 'No audit events recorded.';
+        container.append(empty);
+        return;
+      }
+      for (const entry of entries) {
+        const details = document.createElement('details');
+        const summary = document.createElement('summary');
+        const target = entry.target_id == null ? '' : ` #${entry.target_id}`;
+        summary.textContent = `#${entry.id} ${entry.created_at} · ${entry.action} · ${entry.target_type}${target}`;
+        const actor = document.createElement('p');
+        actor.textContent = `Admin: ${entry.admin_identity}`;
+        const changes = document.createElement('pre');
+        changes.textContent = [
+          entry.before_json && `Before: ${entry.before_json}`,
+          entry.after_json && `After: ${entry.after_json}`
+        ].filter(Boolean).join('\n') || 'No details recorded.';
+        details.append(summary, actor, changes);
+        container.append(details);
+      }
+    } catch (error) {
+      showToast('Could not load audit history.');
+    }
   }
   async function saveSlotLimit() {
     const limit = Number(document.getElementById('slotLimit').value);
@@ -651,13 +728,16 @@
         body: JSON.stringify({ status })
       });
       const data = await res.json();
-      if (data.success) {
-        const o = allOrders.find(x => x.id === orderId);
-        if (o) o.status = status;
-        updateStats();
-        applyFilters();
-        showToast(`Order #${orderId} -> ${status.replace('_',' ')}`);
+      if (!res.ok || !data.success) {
+        showToast(data.error || 'Order status could not be updated.');
+        await loadOrders();
+        return;
       }
+      const o = allOrders.find(x => x.id === orderId);
+      if (o) o.status = status;
+      updateStats();
+      applyFilters();
+      showToast(`Order #${orderId} -> ${status.replace('_',' ')}`);
     } catch(e) {
       showToast('Update failed');
     }
@@ -670,9 +750,39 @@
     setTimeout(() => t.classList.remove('show'), 2800);
   }
 
+  document.getElementById('statusFilter').addEventListener('change', applyFilters);
+  document.getElementById('searchInput').addEventListener('input', applyFilters);
+  document.getElementById('analyticsDays').addEventListener('change', loadAnalytics);
+  document.getElementById('menuForm').addEventListener('submit', saveMenuItem);
+  document.addEventListener('click', event => {
+    const control = event.target.closest('[data-action]');
+    if (!control) return;
+    switch (control.dataset.action) {
+      case 'load-orders': loadOrders(); break;
+      case 'load-audit': loadAuditHistory(); break;
+      case 'open-menu-form': openMenuForm(); break;
+      case 'close-menu-form': closeMenuForm(); break;
+      case 'save-slot-limit': saveSlotLimit(); break;
+      case 'edit-menu-item': editMenuItem(Number(control.dataset.itemId)); break;
+      case 'retire-menu-item': retireMenuItem(Number(control.dataset.itemId)); break;
+    }
+  });
+  document.addEventListener('change', event => {
+    const control = event.target.closest('[data-action="update-status"]');
+    if (control && control.value) updateStatus(Number(control.dataset.orderId), control.value);
+  });
+  document.addEventListener('error', event => {
+    const image = event.target;
+    if (image instanceof HTMLImageElement && image.matches('[data-fallback-image]')) {
+      image.removeAttribute('data-fallback-image');
+      image.src = '/static/images/food-placeholder.svg';
+    }
+  }, true);
+
   loadOrders();
   loadMenuItems();
   loadAnalytics();
+  loadAuditHistory();
   setInterval(loadOrders, 30000);
 </script>
 </body>

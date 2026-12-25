@@ -1,0 +1,8 @@
+Hello,
+
+Verify your email address for Campus Eats by opening this link:
+
+{{ verification_url }}
+
+This link expires in {{ expires_minutes }} minutes and can be used only once.
+If you did not request this message, you can ignore it.

@@ -52,6 +52,20 @@
     }
     .nav-links a:hover { background: rgba(255,255,255,0.3); }
 
+    .nav-links form { margin: 0; }
+    .nav-links button {
+      color: white;
+      font-weight: 600;
+      font-size: 0.9em;
+      background: rgba(255,255,255,0.18);
+      padding: 7px 15px;
+      border: 0;
+      border-radius: 8px;
+      cursor: pointer;
+      transition: background 0.2s;
+    }
+    .nav-links button:hover { background: rgba(255,255,255,0.3); }
+
     /* ---- Live indicator ---- */
     .live-bar {
       background: #f0fdf4;
@@ -157,9 +171,12 @@
     }
 
     .status-pending   { background: #fef3c7; color: #d97706; }
+    .status-approved  { background: #ede9fe; color: #6d28d9; }
     .status-preparing { background: #dbeafe; color: #2563eb; }
     .status-ready     { background: #dcfce7; color: #16a34a; }
-    .status-picked_up { background: #f3f4f6; color: #6b7280; }
+    .status-collected { background: #f3f4f6; color: #6b7280; }
+    .status-rejected, .status-cancelled { background: #fee2e2; color: #b91c1c; }
+    .progress-track.hidden { display: none; }
 
     /* ---- Progress tracker ---- */
     .progress-track {
@@ -354,14 +371,17 @@
     </div>
     <div class="nav-links">
       <a href="/">➕ New Order</a>
-      <a href="/student/logout">Logout</a>
+      <form method="post" action="{{ url_for('student_logout') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button type="submit">Logout</button>
+      </form>
     </div>
   </header>
 
   <div class="live-bar">
     <div class="pulse"></div>
     Live updates — refreshes every 10 seconds
-    <button type="button" onclick="requestNotifications()">Enable ready notifications</button>
+    <button type="button" data-action="request-notifications">Enable ready notifications</button>
     <span id="lastUpdated">Fetching…</span>
   </div>
 
@@ -379,19 +399,20 @@
 
 <div class="toast" id="toast"></div>
 
-<script>
+<script nonce="{{ csp_nonce }}">
   const CSRF_TOKEN = {{ csrf_token()|tojson }};
   function escapeHTML(value) {
     return String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   }
   // Status ordering for the progress bar
-  const STATUS_ORDER = ['pending', 'preparing', 'ready', 'picked_up'];
+  const STATUS_ORDER = ['pending', 'approved', 'preparing', 'ready', 'collected'];
 
   const STEP_META = [
     { key: 'pending',   icon: '📋', label: 'Ordered'   },
+    { key: 'approved',  icon: '👍', label: 'Approved'  },
     { key: 'preparing', icon: '👨‍🍳', label: 'Preparing' },
     { key: 'ready',     icon: '✅', label: 'Ready'     },
-    { key: 'picked_up', icon: '🎉', label: 'Picked Up' },
+    { key: 'collected', icon: '🎉', label: 'Collected' },
   ];
 
   let previousStatuses = {};   // orderId → status, to detect changes
@@ -446,7 +467,8 @@
 
       previousStatuses[order.id] = order.status;
 
-      const stepIndex = Math.max(0, STATUS_ORDER.indexOf(order.status));
+      const statusIndex = STATUS_ORDER.indexOf(order.status);
+      const stepIndex = Math.max(0, statusIndex);
       const fillPct   = stepIndex === 0 ? 0
                       : stepIndex === STATUS_ORDER.length - 1 ? 100
                       : (stepIndex / (STATUS_ORDER.length - 1)) * 100;
@@ -474,7 +496,7 @@
             </span>
           </div>
 
-          <div class="progress-track">
+          <div class="progress-track ${statusIndex < 0 ? 'hidden' : ''}">
             <div class="steps" style="position:relative;">
               <div class="progress-fill" style="width: calc(${fillPct}% - 36px)"></div>
               ${stepsHTML}
@@ -493,10 +515,10 @@
             </div>
           </div>
           <div style="padding:0 24px 18px;display:flex;gap:8px;flex-wrap:wrap">
-            <button type="button" onclick="reorderOrder(${Number(order.id)})">Reorder</button>
-            ${order.status === 'pending' ? `<button type="button" onclick="cancelOrder(${Number(order.id)})">Cancel order</button>` : ''}
+            <button type="button" data-action="reorder-order" data-order-id="${Number(order.id)}">Reorder</button>
+            ${order.status === 'pending' ? `<button type="button" data-action="cancel-order" data-order-id="${Number(order.id)}">Cancel order</button>` : ''}
           </div>
-          ${order.status === 'picked_up' ? `<div class="feedback" id="feedback-${Number(order.id)}" style="padding:0 24px 18px"></div>` : ''}
+          ${order.status === 'collected' ? `<div class="feedback" id="feedback-${Number(order.id)}" style="padding:0 24px 18px"></div>` : ''}
         </div>`;
 
       // Update in-place if card already exists, else insert
@@ -513,14 +535,15 @@
       }
     });
 
-    orders.filter(order => order.status === 'picked_up').forEach(order => loadFeedback(order.id));
+    orders.filter(order => order.status === 'collected').forEach(order => loadFeedback(order.id));
 
     // On first load clear skeletons and do a full render instead
     if (firstLoad) {
       container.innerHTML = '';
       orders.forEach(order => {
         previousStatuses[order.id] = order.status;
-        const stepIndex = Math.max(0, STATUS_ORDER.indexOf(order.status));
+        const statusIndex = STATUS_ORDER.indexOf(order.status);
+        const stepIndex = Math.max(0, statusIndex);
         const fillPct   = stepIndex === 0 ? 0
                         : stepIndex === STATUS_ORDER.length - 1 ? 100
                         : (stepIndex / (STATUS_ORDER.length - 1)) * 100;
@@ -543,7 +566,7 @@
                 ${escapeHTML(order.status.replace('_', ' '))}
               </span>
             </div>
-            <div class="progress-track">
+            <div class="progress-track ${statusIndex < 0 ? 'hidden' : ''}">
               <div class="steps" style="position:relative;">
                 <div class="progress-fill" style="width: calc(${fillPct}% - 36px)"></div>
                 ${stepsHTML}
@@ -561,13 +584,13 @@
               </div>
             </div>
             <div style="padding:0 24px 18px;display:flex;gap:8px;flex-wrap:wrap">
-              <button type="button" onclick="reorderOrder(${Number(order.id)})">Reorder</button>
-              ${order.status === 'pending' ? `<button type="button" onclick="cancelOrder(${Number(order.id)})">Cancel order</button>` : ''}
+              <button type="button" data-action="reorder-order" data-order-id="${Number(order.id)}">Reorder</button>
+              ${order.status === 'pending' ? `<button type="button" data-action="cancel-order" data-order-id="${Number(order.id)}">Cancel order</button>` : ''}
             </div>
-            ${order.status === 'picked_up' ? `<div class="feedback" id="feedback-${Number(order.id)}" style="padding:0 24px 18px"></div>` : ''}
+            ${order.status === 'collected' ? `<div class="feedback" id="feedback-${Number(order.id)}" style="padding:0 24px 18px"></div>` : ''}
           </div>`;
       });
-      orders.filter(order => order.status === 'picked_up').forEach(order => loadFeedback(order.id));
+      orders.filter(order => order.status === 'collected').forEach(order => loadFeedback(order.id));
       firstLoad = false;
     }
   }
@@ -591,7 +614,7 @@
       : `<div style="margin-top:8px"><label>${escapeHTML(item.name)}</label>
         <select id="rating-${orderId}-${item.id}"><option value="">Rating</option><option value="5">5</option><option value="4">4</option><option value="3">3</option><option value="2">2</option><option value="1">1</option></select>
         <input id="comment-${orderId}-${item.id}" maxlength="500" placeholder="Optional comment">
-        <button onclick="submitRating(${orderId},${item.id})">Send rating</button></div>`).join('');
+        <button data-action="submit-rating" data-order-id="${Number(orderId)}" data-item-id="${Number(item.id)}">Send rating</button></div>`).join('');
   }
   async function submitRating(orderId, itemId) {
     const rating = Number(document.getElementById(`rating-${orderId}-${itemId}`).value);
@@ -623,6 +646,18 @@
     t.className = `toast ${type} show`;
     setTimeout(() => t.className = 'toast', 4000);
   }
+
+  document.addEventListener('click', event => {
+    const control = event.target.closest('[data-action]');
+    if (!control) return;
+    const orderId = Number(control.dataset.orderId);
+    switch (control.dataset.action) {
+      case 'request-notifications': requestNotifications(); break;
+      case 'reorder-order': reorderOrder(orderId); break;
+      case 'cancel-order': cancelOrder(orderId); break;
+      case 'submit-rating': submitRating(orderId, Number(control.dataset.itemId)); break;
+    }
+  });
 
   // Initial fetch then poll every 10 s
   fetchOrders();

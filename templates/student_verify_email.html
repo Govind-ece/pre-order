@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Email verification — Campus Eats</title>
+  <style>
+    body { font-family: 'Segoe UI', sans-serif; background: #f3f4f6; margin: 0; padding: 24px; }
+    main { max-width: 480px; margin: 10vh auto; padding: 32px; background: white; border-radius: 16px; }
+    .message { padding: 12px; border-radius: 8px; background: #eef2ff; }
+    .error { background: #fee2e2; color: #991b1b; }
+    button { padding: 12px 18px; border: 0; border-radius: 8px; color: white; background: #4f46e5; font-weight: 700; }
+    a { color: #4338ca; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>Verify your email</h1>
+  <p id="message" class="message">{% if success %}{{ success }}{% elif error %}{{ error }}{% else %}Confirm the email address for your Campus Eats account.{% endif %}</p>
+  {% if not success %}
+  <form method="post" action="{{ url_for('verify_student_email') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" id="token" name="token">
+    <button id="verifyButton" type="submit">Verify email</button>
+  </form>
+  {% endif %}
+  <p><a href="{{ url_for('student_login') }}">Return to sign in</a></p>
+</main>
+{% if not success %}
+<script nonce="{{ csp_nonce }}">
+  const verificationToken = window.location.hash.slice(1);
+  window.history.replaceState(null, '', window.location.pathname);
+  const tokenField = document.getElementById('token');
+  const verifyButton = document.getElementById('verifyButton');
+  tokenField.value = verificationToken;
+  if (!/^[A-Za-z0-9_-]{40,60}$/.test(verificationToken)) {
+    document.getElementById('message').textContent = 'This verification link is invalid or expired.';
+    verifyButton.disabled = true;
+  }
+</script>
+{% endif %}
+</body>
+</html>
