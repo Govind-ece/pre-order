@@ -2,6 +2,14 @@
 
 Updated: 2026-12-25
 
+## Checkpoint revalidation attempt
+
+- Requested checkpoint: `1d8d2eb1b3f0d630d588173a6b8d3b80c116347b` on `integration/p8-ready`; branch and HEAD match.
+- Revalidation is blocked before test execution: this host has no PostgreSQL server/client or container runtime available (`postgres`, `pg_ctl`, `initdb`, `psql`, Docker, and Podman are absent from PATH, and standard PostgreSQL install locations are absent). The earlier portable PostgreSQL runtime noted below had been removed.
+- PostgreSQL driver and test dependencies are installed, but they do not provide a PostgreSQL server. Per the validation request, the 12 PostgreSQL integration tests and subsequent full-suite rerun were not started; no tests were silently skipped.
+- Before this documentation update, `PROJECT_PROGRESS.md` was the only accessible working-tree change. Git emits an access-denied warning for `_pytest_tmp/`, so contents of that inaccessible path could not be independently checked.
+- No application files were changed. Full behavioral/diff revalidation remains pending a disposable local PostgreSQL runtime; historical results below are not a substitute for this checkpoint run.
+
 ## Current state
 
 - Integration branch: `integration/p8-ready`
