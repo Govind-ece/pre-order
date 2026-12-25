@@ -1,6 +1,6 @@
 ﻿# Deployment
 
-Campus Eats is deployed as a Render Python web service and uses Neon PostgreSQL in production. Keep production values in Render's protected environment settings. Do not commit `.env`, database URLs, SMTP credentials, encryption keys, HMAC keys, or recovery codes.
+Campus Eats is deployed as a Render Python web service and uses Neon PostgreSQL in production. Keep production values in Render's protected environment settings. Do not commit `.env`, database URLs, SMTP credentials, encryption keys, HMAC keys, or recovery codes. Any credentials previously committed to Git remain exposed in repository history and must be rotated before production use.
 
 ## Production environment
 
