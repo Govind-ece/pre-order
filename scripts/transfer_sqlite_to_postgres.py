@@ -323,13 +323,40 @@ def main():
         source.close()
 
 
+
 if __name__ == "__main__":
     try:
         main()
-    except Exception:
+    except Exception as exc:
+        diagnostic = str(exc)
+
+        # Redact sensitive environment variables before displaying errors.
+        sensitive_names = (
+            "DATABASE_URL",
+            "SECRET_KEY",
+            "ADMIN_PASSWORD",
+            "TOTP_ENCRYPTION_KEY",
+            "RECOVERY_CODE_HMAC_KEY",
+            "LEGACY_RECOVERY_CODE_HMAC_KEY",
+            "RATE_LIMIT_HMAC_KEY",
+        )
+
+        for name in sensitive_names:
+            secret = os.environ.get(name, "")
+            if secret:
+                diagnostic = diagnostic.replace(secret, "[REDACTED]")
+
         print(
-            "Transfer failed. No application data was committed; "
-            "inspect the error using a secure operator workflow.",
+            f"Transfer failed: {type(exc).__name__}",
+            file=sys.stderr,
+        )
+        print(
+            f"Diagnostic: {diagnostic}",
+            file=sys.stderr,
+        )
+        print(
+            "Transfer transaction was rolled back if an error occurred "
+            "inside the transfer transaction.",
             file=sys.stderr,
         )
         raise SystemExit(1) from None

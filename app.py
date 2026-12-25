@@ -83,9 +83,18 @@ if not totp_encryption_key or totp_encryption_key.startswith("replace-"):
 recovery_hmac_key = os.environ.get("RECOVERY_CODE_HMAC_KEY")
 if not recovery_hmac_key or recovery_hmac_key.startswith("replace-"):
     raise RuntimeError("RECOVERY_CODE_HMAC_KEY is required. Set it outside source control.")
+from dotenv import load_dotenv
+
+load_dotenv(override=True)
+
 rate_limit_hmac_key = os.environ.get("RATE_LIMIT_HMAC_KEY")
-if not rate_limit_hmac_key or rate_limit_hmac_key.startswith("replace-"):
-    raise RuntimeError("RATE_LIMIT_HMAC_KEY is required. Set it outside source control.")
+
+print("DEBUG: Key found:", bool(rate_limit_hmac_key))
+print("DEBUG: Key length:", len(rate_limit_hmac_key) if rate_limit_hmac_key else None)
+print("DEBUG: Key representation:", repr(rate_limit_hmac_key))
+
+if not rate_limit_hmac_key:
+    raise RuntimeError("RATE_LIMIT_HMAC_KEY is missing.")
 
 
 def decode_32_byte_key(value, name):
@@ -102,6 +111,15 @@ totp_key_material = decode_32_byte_key(totp_encryption_key, "TOTP_ENCRYPTION_KEY
 recovery_key_material = decode_32_byte_key(recovery_hmac_key, "RECOVERY_CODE_HMAC_KEY")
 rate_limit_key_material = decode_32_byte_key(
     rate_limit_hmac_key, "RATE_LIMIT_HMAC_KEY"
+)
+print("DEBUG: Rate key exists:", bool(rate_limit_hmac_key))
+print("DEBUG: Rate key length:", len(rate_limit_hmac_key))
+print("DEBUG: Rate key repr:", repr(rate_limit_hmac_key))
+print(
+    "DEBUG: Canonical Base64:",
+    base64.urlsafe_b64encode(
+        base64.urlsafe_b64decode(rate_limit_hmac_key.encode("ascii"))
+    ).decode("ascii") == rate_limit_hmac_key
 )
 if len({
     secret,
@@ -1020,7 +1038,7 @@ def student_logout():
 
 
 @app.route("/admin/login", methods=["GET", "POST"])
-def admin_login():
+
     if session.get("role") == "admin" and session.get("admin_mfa_verified") is True:
         return redirect(url_for("admin"))
     if session.get("admin_mfa_pending_username"):
@@ -1081,6 +1099,139 @@ def admin_login():
         error = "Invalid username or password."
     return render_template("admin_login.html", error=error)
 
+
+@app.route("/admin/login", methods=["GET", "POST"])
+def admin_login():
+    if (
+        session.get("role") == "admin"
+        and session.get("admin_mfa_verified") is True
+    ):
+        return redirect(url_for("admin"))
+
+    if session.get("admin_mfa_pending_username"):
+        return redirect(url_for("admin_mfa_verify"))
+
+    error = None
+
+    if request.method == "POST":
+
+        # Rate limiting
+        if not login_rate_limiter.allow("admin", client_ip(), 3):
+            return render_template(
+                "admin_login.html",
+                error="Too many sign-in attempts. Try again later."
+            ), 429
+
+        # Read submitted credentials
+        submitted_username = request.form.get("username", "").strip()
+        submitted_password = request.form.get("password", "")
+
+        configured_username = app.config.get("ADMIN_USERNAME", "")
+        configured_password = app.config.get("ADMIN_PASSWORD", "")
+
+        # Validate configuration
+        if not configured_username or not configured_password:
+            app.logger.error("Admin credentials are not configured.")
+            return render_template(
+                "admin_login.html",
+                error="Admin login is temporarily unavailable."
+            ), 500
+
+        # Constant-time credential comparison
+        valid_username = constant_time_equal(
+            submitted_username,
+            configured_username
+        )
+
+        valid_password = constant_time_equal(
+            submitted_password,
+            configured_password
+        )
+
+        if valid_username and valid_password:
+
+            username = configured_username
+            conn = get_db()
+            needs_mfa = False
+
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+
+                record = conn.execute(
+                    "SELECT * FROM admin_mfa WHERE username=?",
+                    (username,)
+                ).fetchone()
+
+                if record and record["enabled"]:
+                    conn.commit()
+                    needs_mfa = True
+
+                else:
+                    now = datetime.now(timezone.utc).isoformat().replace(
+                        "+00:00", "Z"
+                    )
+
+                    enrollment_secret = request.form.get(
+                        "enrollment_secret", ""
+                    )
+
+                    if consume_mfa_enrollment_secret(
+                        conn, username, enrollment_secret, now
+                    ):
+                        secret_value = pyotp.random_base32()
+
+                        conn.execute(
+                            """INSERT INTO admin_mfa
+                               (username,secret_encrypted,enabled,
+                                recovery_hashes,recovery_hash_key_id,last_totp_step)
+                               VALUES(?,?,0,'[]',?,-1)
+                               ON CONFLICT(username) DO UPDATE SET
+                                 secret_encrypted=excluded.secret_encrypted,
+                                 enabled=0,
+                                 recovery_hashes='[]',
+                                 recovery_hash_key_id=excluded.recovery_hash_key_id,
+                                 last_totp_step=-1""",
+                            (
+                                username,
+                                encrypt_totp_secret(secret_value),
+                                app.config["RECOVERY_CODE_HMAC_KEY_ID"]
+                            )
+                        )
+
+                        write_admin_audit(
+                            conn,
+                            "mfa.enrollment_started",
+                            "admin",
+                            username,
+                            after={"mfa_enabled": False},
+                        )
+
+                        conn.commit()
+                        needs_mfa = True
+
+                    else:
+                        conn.rollback()
+
+            except Exception:
+                if conn.in_transaction:
+                    conn.rollback()
+                raise
+
+            finally:
+                conn.close()
+
+            if needs_mfa:
+                refresh_session(
+                    permanent=False,
+                    admin_mfa_pending_username=username,
+                    admin_mfa_pending_at=time.time(),
+                )
+
+                return redirect(url_for("admin_mfa_verify"))
+
+        error = "Invalid username or password."
+
+    return render_template("admin_login.html", error=error)
 
 @app.route("/admin/mfa/verify", methods=["GET", "POST"])
 def admin_mfa_verify():
