@@ -121,6 +121,15 @@ if legacy_recovery_hmac_key:
     if legacy_recovery_key_material == recovery_key_material:
         raise RuntimeError("Legacy and current recovery-code HMAC keys must be distinct.")
 
+print(
+    "SMTP startup diagnostic: "
+    f"SMTP_HOST configured={bool(os.environ.get('SMTP_HOST', '').strip())}; "
+    "EMAIL_FROM_ADDRESS configured="
+    f"{bool(os.environ.get('EMAIL_FROM_ADDRESS', '').strip())}; "
+    f"EMAIL_BACKEND exists={'EMAIL_BACKEND' in os.environ}; "
+    f"EMAIL_BACKEND={os.environ.get('EMAIL_BACKEND', '<unset>')!r}"
+)
+
 app_environment, email_backend_name, email_backend = email_backend_from_environment()
 public_base_url = os.environ.get("PUBLIC_BASE_URL", "").strip().rstrip("/")
 if app_environment == "production" and not public_base_url.startswith("https://"):
