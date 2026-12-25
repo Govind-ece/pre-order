@@ -4,45 +4,16 @@ Updated: 2026-12-25
 
 ## Current state
 
-- Branch: `p4-security-hardening`
-- HEAD/reference: `afd5dccf78a7ae87f7216dcdb69fd3ef70bfd0ca` (`afd5dcc`)
-- P6/P7 and P8 changes remain uncommitted. Do not reset, discard, or overwrite.
-- Exact Git status at this checkpoint:
-
-```text
- M .env.example
- M DEPLOYMENT.md
- M README.md
- M app.py
- M email_delivery.py
- M requirements.txt
- M templates/admin.html
- M templates/index.html
- M tests/conftest.py
- M tests/test_app.py
- M tests/test_security.py
-?? .dockerignore
-?? Dockerfile
-?? PROJECT_PROGRESS.md
-?? alembic.ini
-?? aws_secrets.py
-?? database.py
-?? deploy/
-?? gunicorn.conf.py
-?? lambda_edge_body_hash.py
-?? migrations/
-?? models.py
-?? rate_limiting.py
-?? scripts/
-?? tests/test_database.py
-?? tests/test_p8_deployment.py
-?? tests/test_postgres_integration.py
-```
+- Integration branch: `integration/p8-ready`
+- Integrated code commit: `004e5f6d48321bddacbcf30671dd11936d9d9bc2`
+- Local `main` remains at `eb4bc0781f7fb154b7d19549273e09b55806f189`; source `p4-security-hardening` remains at `ac8b45bf4ddbd95e0026020d44bfbc1583d26e17`.
+- P6/P7/P8 are committed on the source and integration branches. Local `main` has not been advanced.
+- After recording this checkpoint in a local documentation commit, the integration worktree is clean.
 
 ## P6 and P7 status
 
-- P6 SQLAlchemy/Alembic, SQLite/PostgreSQL support, concurrent order-capacity handling, idempotency, and SQLite transfer utility remain uncommitted.
-- P7 MFA locking/replay/audit protections and regression coverage remain uncommitted.
+- P6 SQLAlchemy/Alembic, SQLite/PostgreSQL support, concurrent order-capacity handling, idempotency, and SQLite transfer utility are included in the integration branch.
+- P7 MFA locking/replay/audit protections and regression coverage are included in the integration branch.
 - Previously verified P7 suite: **68 passed**, including **8 real PostgreSQL integration tests** on disposable local PostgreSQL 18.7. Do not repeat without need.
 
 ## P8 implementation completed so far
@@ -78,6 +49,23 @@ Updated: 2026-12-25
 - The PostgreSQL server was gracefully stopped and its session-local runtime, cluster, archive, and test data were removed. The UI smoke server was also stopped.
 - PostgreSQL driver uses its pure-Python implementation with the portable PostgreSQL `libpq`; no policy-restricted binary extension was loaded.
 
+## Selective integration onto local-main baseline
+
+- Local-only branch `integration/p8-ready` was created from `main` at `eb4bc0781f7fb154b7d19549273e09b55806f189`. The content-equivalent feature/main snapshots have the same tree hash, but no common Git ancestor.
+- The five verified feature commits were cherry-picked in order. New integration commits:
+  - `7d2e2fe` -> `2352d1bc525e78f3f8e32cf37d66b079ba646e41`
+  - `88d02f4` -> `f12f582655d9f507171b613d59f65b6df3838a1a`
+  - `bb4e109` -> `0770b6205d22cf707c4eb9558f4a6aaf800d8508`
+  - `afd5dcc` -> `6d9b43341b453905d3e1cc0b4ff66a2b964e9934`
+  - `ac8b45b` -> `004e5f6d48321bddacbcf30671dd11936d9d9bc2`
+- Two conflicts were limited to `requirements.txt`. Resolutions retained the feature's complete dependency set and main's explicit `Werkzeug>=3.1.0` floor. No authentication, MFA, order, database, or migration conflict occurred.
+- Main's `SECURITY.md`, PWA manifest, and three icons are present with identical blobs to local main. The feature's prior P6/P7/P8 files and tests match their source-branch blobs. Relative to the feature tip, integration adds those five main-only files and the explicit Werkzeug dependency.
+- Full suite on the integration branch: **79 passed, 12 skipped**. All skips are PostgreSQL integration tests: this host has no `psql`, `pg_ctl`, Docker, or Podman, and no `TEST_POSTGRES_DATABASE_URL`/disposable opt-in was configured. No PostgreSQL integration was attempted against a non-disposable database. Earlier feature-branch validation remains **91 passed**, including 12 tests on disposable PostgreSQL 18.7.
+- The first pytest invocation hit a Windows ACL error in the default pytest temp directory. Rerunning with a fresh session-local `--basetemp` succeeded; pytest emitted one non-fatal cache-path warning.
+- `git diff --check main..integration/p8-ready` passes. Comparing against the feature reports three pre-existing Markdown hard-break trailing spaces in the preserved `SECURITY.md` (lines 96-98); that file is byte-identical to main.
+- Final tree scan found no database/backup files or actual `.env`; `.env.example` is present. AWS-key/private-key/literal-secret pattern scans found no matches; the only credential-URL-shaped strings are example/test URLs in `.env.example` and `tests/test_database.py`.
+- Known sensitive commits `91faa13`, `2860680`, and `af6948d` are not reachable from integration. They remain reachable from existing remote-tracking refs; no remote refs were changed.
+
 ## P8 acceptance gate
 
 Local implementation, documentation, PostgreSQL integration, and test work is complete. **P8 is not declared complete** because the container/Lambda image could not be built or launched here (Docker-compatible tooling and WSL are unavailable), CloudFormation could not be validated by AWS tooling/account, and CloudFront OAC/edge ordering, SES/SSM IAM, and Neon compatibility require staging work.
@@ -88,44 +76,15 @@ Remaining verification before P8 can be accepted: build and launch the selected 
 
 - Protected `food_orders.db` SHA-256: `5B20835CFB7B7BCDDD91B3BDD8A9916B2ECB8E4A5F47D5BDC46A03E07B013495`
 - Modification timestamp (UTC): `2026-12-24T20:22:14.2019445Z`
-- No production database, AWS resource, remote Git ref, or deployment has been changed. No commit or push occurred. Branch and HEAD remain unchanged.
+- No protected/production database, AWS resource, remote Git ref, or deployment has been changed. Local cherry-pick and checkpoint commits exist only on `integration/p8-ready`; nothing was pushed. Local `main` is unchanged.
 
 ## Final Git status
 
-- Branch: `p4-security-hardening`
-- HEAD: `afd5dccf78a7ae87f7216dcdb69fd3ef70bfd0ca`
-- P6/P7/P8 changes remain uncommitted.
-
-```text
- M .env.example
- M DEPLOYMENT.md
- M README.md
- M app.py
- M email_delivery.py
- M requirements.txt
- M templates/admin.html
- M templates/index.html
- M tests/conftest.py
- M tests/test_app.py
- M tests/test_security.py
-?? .dockerignore
-?? Dockerfile
-?? PROJECT_PROGRESS.md
-?? alembic.ini
-?? aws_secrets.py
-?? database.py
-?? deploy/
-?? gunicorn.conf.py
-?? lambda_edge_body_hash.py
-?? migrations/
-?? models.py
-?? rate_limiting.py
-?? scripts/
-?? tests/test_database.py
-?? tests/test_p8_deployment.py
-?? tests/test_postgres_integration.py
-```
+- Branch: `integration/p8-ready`
+- Integrated code commit: `004e5f6d48321bddacbcf30671dd11936d9d9bc2`; this checkpoint is recorded in a local follow-up commit.
+- Exact final `git status --short`: clean after the checkpoint commit.
+- Local `main` remains unchanged at `eb4bc0781f7fb154b7d19549273e09b55806f189`.
 
 ## Exact next action
 
-**Await review.** Do not commit, push, deploy, create AWS resources, or connect to production. P8 acceptance still requires the container and AWS/Neon staging validations listed above.
+**Await review on `integration/p8-ready`.** Do not advance local `main`, push, deploy, create AWS resources, or connect to production. P8 acceptance still requires the container and AWS/Neon staging validations listed above.
