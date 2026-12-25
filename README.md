@@ -58,12 +58,12 @@ Use a dedicated, new PostgreSQL database. The transfer utility never writes to i
 3. Run `py scripts\transfer_sqlite_to_postgres.py --source C:\path\to\migrated-copy.db`.
 4. Start the application only after reviewing the transfer result. Keep the SQLite backup and a separate protected backup of the encryption and HMAC keys.
 
-The transfer checks source schema version requirements, SQLite foreign keys, canonical order states, existing encrypted TOTP secrets, configured recovery-code key IDs, all table row counts, and content checksums. It prints no row contents. P7's PostgreSQL integration tests used a disposable local PostgreSQL 18.7 server; this does not validate Neon or AWS Lambda behavior. Run the migration, transfer, restore, and application smoke tests against a disposable Neon database before switching users.
+The transfer checks source schema version requirements, SQLite foreign keys, canonical order states, existing encrypted TOTP secrets, configured recovery-code key IDs, all table row counts, and content checksums. It prints no row contents. P7's PostgreSQL integration tests used a disposable local PostgreSQL 18.7 server; this does not validate Neon or Render behavior. Run the migration, transfer, restore, and application smoke tests against a disposable Neon database before switching users.
 
-For local email verification, use `APP_ENV=development`, `EMAIL_BACKEND=console`, and a local `PUBLIC_BASE_URL`. The console backend is only available in development. Production must use `APP_ENV=production`, `EMAIL_BACKEND=ses`, an HTTPS `PUBLIC_BASE_URL`, `SECRETS_PROVIDER=ssm`, and a verified `EMAIL_FROM_ADDRESS`; the proposed Lambda execution role uses scoped SSM/KMS and SES permissions. SES sending access and verified identities are prerequisites; this application does not assume production access or sandbox removal. See [DEPLOYMENT.md](DEPLOYMENT.md).
+For local email verification, use `APP_ENV=development`, `EMAIL_BACKEND=console`, and a local `PUBLIC_BASE_URL`. Production uses `EMAIL_BACKEND=smtp`, a configured SMTP host and port, `SMTP_STARTTLS=true`, and `EMAIL_FROM_ADDRESS`; SMTP authentication is optional but requires both username and password. See [DEPLOYMENT.md](DEPLOYMENT.md) for Render and Neon configuration.
 
 ## Tests
 
 Install the development dependencies in `requirements.txt`, then run `pytest`. Tests use temporary databases and an in-memory email backend; they do not modify the shipped database or send real email.
 
-For production preparation, the repository includes a Lambda Web Adapter/Gunicorn container and reviewable ECR, CloudFront, S3, and Lambda templates. No AWS resources have been created; see [DEPLOYMENT.md](DEPLOYMENT.md) for deployment and validation requirements.
+For production, configure Render's protected environment variables and Neon PostgreSQL connection, then run the documented one-off migration before starting or updating the web service. The web start command does not migrate the database.

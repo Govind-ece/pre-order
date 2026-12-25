@@ -1,7 +1,10 @@
 """Email delivery adapters for student verification messages."""
 
 from dataclasses import dataclass
+from email.message import EmailMessage as MimeEmailMessage
 import os
+import smtplib
+import ssl
 import threading
 
 
@@ -37,36 +40,54 @@ class ConsoleEmailBackend:
         )
 
 
-class SesEmailBackend:
-    def __init__(self, region, from_address):
-        import boto3
-        from botocore.config import Config
-
-        self._client = boto3.client(
-            "sesv2",
-            region_name=region,
-            config=Config(
-                connect_timeout=2,
-                read_timeout=5,
-                retries={"mode": "standard", "max_attempts": 3},
-            ),
-        )
+class SmtpEmailBackend:
+    def __init__(self, host, port, from_address, starttls, username=None, password=None):
+        if not host or not from_address:
+            raise RuntimeError(
+                "SMTP requires SMTP_HOST and EMAIL_FROM_ADDRESS."
+            )
+        if not isinstance(port, int) or not 1 <= port <= 65535:
+            raise RuntimeError(
+                "SMTP_PORT must be an integer between 1 and 65535."
+            )
+        if not starttls:
+            raise RuntimeError("SMTP_STARTTLS must be true.")
+        if bool(username) != bool(password):
+            raise RuntimeError(
+                "SMTP_USERNAME and SMTP_PASSWORD must be configured together."
+            )
+        self._host = host
+        self._port = port
         self._from_address = from_address
+        self._username = username
+        self._password = password
 
     def send(self, message):
-        self._client.send_email(
-            FromEmailAddress=self._from_address,
-            Destination={"ToAddresses": [message.recipient]},
-            Content={
-                "Simple": {
-                    "Subject": {"Data": message.subject, "Charset": "UTF-8"},
-                    "Body": {"Text": {"Data": message.text_body, "Charset": "UTF-8"}},
-                }
-            },
-        )
+        outgoing = MimeEmailMessage()
+        outgoing["From"] = self._from_address
+        outgoing["To"] = message.recipient
+        outgoing["Subject"] = message.subject
+        outgoing.set_content(message.text_body)
+
+        with smtplib.SMTP(self._host, self._port, timeout=10) as client:
+            client.ehlo()
+            client.starttls(context=ssl.create_default_context())
+            client.ehlo()
+            if self._username is not None:
+                client.login(self._username, self._password)
+            client.send_message(outgoing)
 
 
-def create_email_backend(name, app_environment, region=None, from_address=None):
+def create_email_backend(
+    name,
+    app_environment,
+    host=None,
+    port=None,
+    from_address=None,
+    starttls=False,
+    username=None,
+    password=None,
+):
     if name == "memory":
         if app_environment not in {"test", "development"}:
             raise RuntimeError("The memory email backend is only available outside production.")
@@ -75,11 +96,16 @@ def create_email_backend(name, app_environment, region=None, from_address=None):
         if app_environment != "development":
             raise RuntimeError("The console email backend is only available in development.")
         return ConsoleEmailBackend()
-    if name == "ses":
-        if not region or not from_address:
-            raise RuntimeError("SES requires AWS_REGION and EMAIL_FROM_ADDRESS.")
-        return SesEmailBackend(region, from_address)
-    raise RuntimeError("EMAIL_BACKEND must be console, memory, or ses.")
+    if name == "smtp":
+        return SmtpEmailBackend(
+            host,
+            port,
+            from_address,
+            starttls,
+            username=username,
+            password=password,
+        )
+    raise RuntimeError("EMAIL_BACKEND must be console, memory, or smtp.")
 
 
 def email_backend_from_environment():
@@ -88,15 +114,32 @@ def email_backend_from_environment():
         raise RuntimeError("APP_ENV must be development, test, or production.")
     default_backend = "memory" if app_environment == "test" else "console"
     backend_name = os.environ.get("EMAIL_BACKEND", default_backend).strip().lower()
-    if app_environment == "production" and backend_name != "ses":
-        raise RuntimeError("Production requires EMAIL_BACKEND=ses.")
+    if app_environment == "production" and backend_name != "smtp":
+        raise RuntimeError("Production requires EMAIL_BACKEND=smtp.")
+    smtp_options = {}
+    if backend_name == "smtp":
+        smtp_port_value = os.environ.get("SMTP_PORT", "").strip()
+        try:
+            smtp_port = int(smtp_port_value) if smtp_port_value else None
+        except ValueError:
+            raise RuntimeError(
+                "SMTP_PORT must be an integer between 1 and 65535."
+            ) from None
+        smtp_options = {
+            "host": os.environ.get("SMTP_HOST", "").strip(),
+            "port": smtp_port,
+            "from_address": os.environ.get("EMAIL_FROM_ADDRESS", "").strip(),
+            "starttls": os.environ.get("SMTP_STARTTLS", "").strip().lower()
+            in {"1", "true", "yes", "on"},
+            "username": os.environ.get("SMTP_USERNAME") or None,
+            "password": os.environ.get("SMTP_PASSWORD") or None,
+        }
     return (
         app_environment,
         backend_name,
         create_email_backend(
             backend_name,
             app_environment,
-            region=os.environ.get("AWS_REGION") or os.environ.get("AWS_DEFAULT_REGION"),
-            from_address=os.environ.get("EMAIL_FROM_ADDRESS"),
+            **smtp_options,
         ),
     )

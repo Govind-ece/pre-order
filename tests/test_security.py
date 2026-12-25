@@ -5,7 +5,6 @@ import hmac
 import json
 import secrets
 import sqlite3
-import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
@@ -16,7 +15,7 @@ import pytest
 from cryptography.fernet import Fernet
 
 import app as campus
-from email_delivery import EmailMessage, SesEmailBackend, create_email_backend
+from email_delivery import create_email_backend
 
 
 def _add_student():
@@ -890,37 +889,9 @@ def test_unverified_legacy_session_cannot_access_student_routes(client):
         assert "role" not in sess
 
 
-def test_email_backend_prevents_console_delivery_in_production(monkeypatch):
+def test_email_backend_prevents_console_delivery_in_production():
     with pytest.raises(RuntimeError, match="only available in development"):
         create_email_backend("console", "production")
-
-    sent = []
-
-    class FakeClient:
-        def send_email(self, **kwargs):
-            sent.append(kwargs)
-
-    class FakeBoto3:
-        @staticmethod
-        def client(service, region_name, config):
-            assert service == "sesv2"
-            assert region_name == "us-east-1"
-            assert config.retries == {"mode": "standard", "max_attempts": 3}
-            return FakeClient()
-
-    monkeypatch.setitem(sys.modules, "boto3", FakeBoto3)
-    backend = SesEmailBackend("us-east-1", "no-reply@example.com")
-    backend.send(EmailMessage("student@example.com", "Verify", "verification-link"))
-    assert sent == [{
-        "FromEmailAddress": "no-reply@example.com",
-        "Destination": {"ToAddresses": ["student@example.com"]},
-        "Content": {
-            "Simple": {
-                "Subject": {"Data": "Verify", "Charset": "UTF-8"},
-                "Body": {"Text": {"Data": "verification-link", "Charset": "UTF-8"}},
-            }
-        },
-    }]
 
 
 def test_email_delivery_failure_is_logged_without_exposing_token(client, monkeypatch):

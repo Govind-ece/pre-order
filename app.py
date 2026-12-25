@@ -17,6 +17,7 @@ import time
 
 import pyotp
 from cryptography.fernet import Fernet, InvalidToken
+from dotenv import load_dotenv
 from flask import Flask, g, jsonify, redirect, render_template, request, session, url_for
 from flask_wtf.csrf import CSRFProtect
 from email_validator import EmailNotValidError, validate_email
@@ -25,7 +26,6 @@ from werkzeug.exceptions import HTTPException
 from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from aws_secrets import load_runtime_secrets
 from database import connect as sqlalchemy_connect, upgrade_schema
 from email_delivery import EmailMessage, email_backend_from_environment
 from rate_limiting import (
@@ -59,17 +59,9 @@ ADMIN_MFA_PENDING_SECONDS = 10 * 60
 RECOVERY_CODE_COUNT = 10
 DUMMY_PASSWORD_HASH = generate_password_hash(secrets.token_urlsafe(32))
 
-# Load local development settings without another dependency. Process variables
-# take precedence over values in .env.
-env_file = BASE_DIR / ".env"
-if env_file.exists():
-    for line in env_file.read_text(encoding="utf-8").splitlines():
-        line = line.strip()
-        if line and not line.startswith("#") and "=" in line:
-            key, value = line.split("=", 1)
-            os.environ.setdefault(key.strip(), value.strip().strip("\"'"))
-
-load_runtime_secrets()
+# Load local defaults without replacing process-provided values. Runtime
+# secrets are loaded afterward.
+load_dotenv(BASE_DIR / ".env", override=False)
 
 secret = os.environ.get("SECRET_KEY")
 if not secret or secret.startswith("replace-"):
@@ -83,15 +75,7 @@ if not totp_encryption_key or totp_encryption_key.startswith("replace-"):
 recovery_hmac_key = os.environ.get("RECOVERY_CODE_HMAC_KEY")
 if not recovery_hmac_key or recovery_hmac_key.startswith("replace-"):
     raise RuntimeError("RECOVERY_CODE_HMAC_KEY is required. Set it outside source control.")
-from dotenv import load_dotenv
-
-load_dotenv(override=True)
-
 rate_limit_hmac_key = os.environ.get("RATE_LIMIT_HMAC_KEY")
-
-print("DEBUG: Key found:", bool(rate_limit_hmac_key))
-print("DEBUG: Key length:", len(rate_limit_hmac_key) if rate_limit_hmac_key else None)
-print("DEBUG: Key representation:", repr(rate_limit_hmac_key))
 
 if not rate_limit_hmac_key:
     raise RuntimeError("RATE_LIMIT_HMAC_KEY is missing.")
@@ -111,15 +95,6 @@ totp_key_material = decode_32_byte_key(totp_encryption_key, "TOTP_ENCRYPTION_KEY
 recovery_key_material = decode_32_byte_key(recovery_hmac_key, "RECOVERY_CODE_HMAC_KEY")
 rate_limit_key_material = decode_32_byte_key(
     rate_limit_hmac_key, "RATE_LIMIT_HMAC_KEY"
-)
-print("DEBUG: Rate key exists:", bool(rate_limit_hmac_key))
-print("DEBUG: Rate key length:", len(rate_limit_hmac_key))
-print("DEBUG: Rate key repr:", repr(rate_limit_hmac_key))
-print(
-    "DEBUG: Canonical Base64:",
-    base64.urlsafe_b64encode(
-        base64.urlsafe_b64decode(rate_limit_hmac_key.encode("ascii"))
-    ).decode("ascii") == rate_limit_hmac_key
 )
 if len({
     secret,
@@ -167,7 +142,7 @@ if app_environment == "production" and rate_limit_backend != "database":
     raise RuntimeError("Production requires the shared database rate limiter.")
 trust_proxy_headers = os.environ.get("TRUST_PROXY_HEADERS", "0").strip() == "1"
 if app_environment == "production" and not trust_proxy_headers:
-    raise RuntimeError("Production requires the trusted CloudFront proxy configuration.")
+    raise RuntimeError("Production requires trusted proxy headers.")
 
 app = Flask(__name__)
 app.config.update(
@@ -202,7 +177,6 @@ app.config.update(
     LOG_LEVEL=os.environ.get("LOG_LEVEL", "INFO").strip().upper(),
     EMAIL_BACKEND=email_backend_name,
     EMAIL_FROM_ADDRESS=os.environ.get("EMAIL_FROM_ADDRESS", ""),
-    AWS_REGION=os.environ.get("AWS_REGION") or os.environ.get("AWS_DEFAULT_REGION", ""),
     PUBLIC_BASE_URL=public_base_url,
     EMAIL_VERIFICATION_TOKEN_MINUTES=30,
 )
@@ -1035,69 +1009,6 @@ def verify_student_email():
 def student_logout():
     session.clear()
     return redirect(url_for("student_login"))
-
-
-@app.route("/admin/login", methods=["GET", "POST"])
-
-    if session.get("role") == "admin" and session.get("admin_mfa_verified") is True:
-        return redirect(url_for("admin"))
-    if session.get("admin_mfa_pending_username"):
-        return redirect(url_for("admin_mfa_verify"))
-    error = None
-    if request.method == "POST":
-        if not login_rate_limiter.allow("admin", client_ip(), 3):
-            return render_template("admin_login.html", error="Too many sign-in attempts. Try again later."), 429
-        valid_username = constant_time_equal(request.form.get("username", ""), app.config["ADMIN_USERNAME"])
-        valid_password = constant_time_equal(request.form.get("password", ""), app.config["ADMIN_PASSWORD"])
-        if valid_username and valid_password:
-            username = app.config["ADMIN_USERNAME"]
-            conn = get_db()
-            needs_mfa = False
-            try:
-                conn.execute("BEGIN IMMEDIATE")
-                record = conn.execute(
-                    "SELECT * FROM admin_mfa WHERE username=?", (username,)
-                ).fetchone()
-                if record and record["enabled"]:
-                    conn.commit()
-                    needs_mfa = True
-                else:
-                    now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
-                    enrollment_secret = request.form.get("enrollment_secret", "")
-                    if consume_mfa_enrollment_secret(conn, username, enrollment_secret, now):
-                        secret_value = pyotp.random_base32()
-                        conn.execute(
-                            """INSERT INTO admin_mfa
-                               (username,secret_encrypted,enabled,recovery_hashes,recovery_hash_key_id,last_totp_step)
-                               VALUES(?,?,0,'[]',?,-1)
-                               ON CONFLICT(username) DO UPDATE SET
-                                 secret_encrypted=excluded.secret_encrypted,enabled=0,recovery_hashes='[]',
-                                 recovery_hash_key_id=excluded.recovery_hash_key_id,last_totp_step=-1""",
-                            (username, encrypt_totp_secret(secret_value), app.config["RECOVERY_CODE_HMAC_KEY_ID"]),
-                        )
-                        write_admin_audit(
-                            conn, "mfa.enrollment_started", "admin", username,
-                            after={"mfa_enabled": False},
-                        )
-                        conn.commit()
-                        needs_mfa = True
-                    else:
-                        conn.rollback()
-            except Exception:
-                if conn.in_transaction:
-                    conn.rollback()
-                conn.close()
-                raise
-            conn.close()
-            if needs_mfa:
-                refresh_session(
-                    permanent=False,
-                    admin_mfa_pending_username=username,
-                    admin_mfa_pending_at=time.time(),
-                )
-                return redirect(url_for("admin_mfa_verify"))
-        error = "Invalid username or password."
-    return render_template("admin_login.html", error=error)
 
 
 @app.route("/admin/login", methods=["GET", "POST"])
